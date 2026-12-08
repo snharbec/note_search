@@ -512,10 +512,14 @@
       (cl-letf (((symbol-function 'note-search--visit) (lambda (loc) (setq visited loc))))
         (goto-char (point-min))
         (search-forward "Talked")
+        ;; markdown-mode's font-lock strips `keymap' text properties.
+        (remove-text-properties (point-min) (point-max) '(keymap nil))
+        (should (eq (key-binding (kbd "RET") nil nil (point)) #'note-search-backlinks-visit))
         (note-search-backlinks-visit))
       (should (equal visited (cons (expand-file-name "meeting.md" dir) 8))))
     (note-search-backlinks-toggle)
     (should (equal (buffer-string) "body\n"))
+    (should-not (overlays-in (point-min) (point-max)))
     (should-not (buffer-modified-p))))
 
 ;;; note-search-test.el ends here

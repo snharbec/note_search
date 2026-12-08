@@ -1909,6 +1909,7 @@ The section is read-only and never written to the file."
     (let ((inhibit-read-only t) (inhibit-modification-hooks t) (buffer-undo-list t)
           (modified (buffer-modified-p)))
       (delete-region note-search--backlinks-start (point-max))
+      (remove-overlays nil nil 'note-search-backlinks t)
       (set-marker note-search--backlinks-start nil)
       (setq note-search--backlinks-start nil)
       (restore-buffer-modified-p modified))))
@@ -1927,8 +1928,14 @@ The section is read-only and never written to the file."
           ;; Insertion type t: text typed where the section starts goes before it.
           (setq note-search--backlinks-start (copy-marker beg t)))
         (add-text-properties note-search--backlinks-start (point-max)
-                             (list 'read-only t 'keymap note-search-backlinks-map
-                                   'follow-link t 'note-search-backlinks t))
+                             '(read-only t note-search-backlinks t))
+        ;; The keys go on an overlay: markdown-mode's font-lock removes
+        ;; `keymap' text properties when it refontifies.
+        (let ((ov (make-overlay note-search--backlinks-start (point-max) nil t nil)))
+          (overlay-put ov 'note-search-backlinks t)
+          (overlay-put ov 'keymap note-search-backlinks-map)
+          (overlay-put ov 'follow-link t)
+          (overlay-put ov 'evaporate t))
         (restore-buffer-modified-p modified)))))
 
 (defun note-search--backlinks-write (start end)
