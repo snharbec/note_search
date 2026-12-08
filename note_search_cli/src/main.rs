@@ -159,6 +159,10 @@ enum Commands {
         /// Output as markdown links
         #[arg(long = "markdown")]
         markdown: bool,
+
+        /// Output the linking sections (JSON: filename, start_line, end_line, breadcrumb, text)
+        #[arg(long = "blocks", conflicts_with = "markdown")]
+        blocks: bool,
     },
 
     /// List all note names (filenames without path and extension)
@@ -475,8 +479,14 @@ fn main() {
         Commands::Attributes => {
             note_search::commands::metadata::handle_attributes(&database);
         }
-        Commands::Backlinks { filename, markdown } => {
-            note_search::commands::backlinks::handle_backlinks(&database, filename, *markdown);
+        Commands::Backlinks {
+            filename,
+            markdown,
+            blocks,
+        } => {
+            note_search::commands::backlinks::handle_backlinks(
+                &database, filename, *markdown, *blocks,
+            );
         }
         Commands::ListNames => {
             note_search::commands::list_names::handle_list_names(&database);

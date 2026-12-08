@@ -1,10 +1,24 @@
 use std::path::Path;
 use std::process;
 
-pub fn handle_backlinks(database: &str, filename: &str, markdown: bool) {
+pub fn handle_backlinks(database: &str, filename: &str, markdown: bool, blocks: bool) {
     let db_path = Path::new(database);
 
     crate::commands::require_db_exists(db_path, database);
+
+    if blocks {
+        match get_backlink_blocks(db_path, filename) {
+            Ok(blocks) => println!(
+                "{}",
+                serde_json::to_string(&blocks).expect("backlink blocks serialize")
+            ),
+            Err(e) => {
+                eprintln!("Error getting backlinks: {}", e);
+                process::exit(1);
+            }
+        }
+        return;
+    }
 
     match get_backlinks(db_path, filename) {
         Ok(backlinks) => {
@@ -23,6 +37,88 @@ pub fn handle_backlinks(database: &str, filename: &str, markdown: bool) {
     }
 }
 
+/// Decides whether a link (as stored in `note_links`) points at a target
+/// note: by file name, stem, a near-identical spelling, or one of the
+/// target's frontmatter aliases.
+struct LinkMatcher {
+    file: String,
+    base: String,
+    aliases: std::collections::HashSet<String>,
+}
+
+impl LinkMatcher {
+    fn new(
+        conn: &rusqlite::Connection,
+        target_filename: &str,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        use std::collections::HashSet;
+
+        let target_base = Path::new(target_filename)
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| target_filename.to_string());
+
+        // Normalized forms for matching: lowercase, underscores→spaces
+        let file = target_filename.to_lowercase().replace('_', " ");
+        let base = target_base.to_lowercase().replace('_', " ");
+
+        // Other names the target is known by (frontmatter `aliases:`). Its
+        // stem is stored alongside the aliases, so look the note up by stem.
+        let mut alias_rows: Vec<(String, String)> = Vec::new();
+        {
+            let mut stmt = conn.prepare("SELECT filename, alias FROM note_aliases")?;
+            for row in stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))? {
+                alias_rows.push(row?);
+            }
+        }
+        let aliased_files: HashSet<&str> = alias_rows
+            .iter()
+            .filter(|(_, alias)| alias.to_lowercase().replace('_', " ") == base)
+            .map(|(f, _)| f.as_str())
+            .collect();
+        let aliases: HashSet<String> = alias_rows
+            .iter()
+            .filter(|(f, _)| aliased_files.contains(f.as_str()))
+            .map(|(_, alias)| alias.to_lowercase().replace('_', " "))
+            .collect();
+
+        Ok(LinkMatcher {
+            file,
+            base,
+            aliases,
+        })
+    }
+
+    fn matches(&self, link: &str) -> bool {
+        // Fuzzy match threshold (0.0-1.0, higher = stricter)
+        // Using 0.98 to require near-exact matches and avoid false positives
+        // with names that share common prefixes like "Jürgen_"
+        const FUZZY_THRESHOLD: f64 = 0.98;
+
+        let normalized_link = link.to_lowercase().replace('_', " ");
+
+        // Exact match
+        if normalized_link == self.file || normalized_link == self.base {
+            return true;
+        }
+
+        // Also try matching against the raw link (without lowering, for Unicode chars)
+        let space_link = link.replace('_', " ");
+        if space_link == self.file || space_link == self.base {
+            return true;
+        }
+
+        // Fuzzy match using Jaro-Winkler similarity
+        if strsim::jaro_winkler(&normalized_link, &self.file) >= FUZZY_THRESHOLD
+            || strsim::jaro_winkler(&normalized_link, &self.base) >= FUZZY_THRESHOLD
+        {
+            return true;
+        }
+
+        self.aliases.contains(&normalized_link)
+    }
+}
+
 pub fn get_backlinks(
     db_path: &Path,
     target_filename: &str,
@@ -31,66 +127,7 @@ pub fn get_backlinks(
 
     let conn = crate::commands::open_db_with_schema(db_path)?;
     let mut backlinks = HashSet::new();
-
-    let target_base = Path::new(target_filename)
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| target_filename.to_string());
-
-    // Normalized forms for matching: lowercase, underscores→spaces
-    let normalized_target_file = target_filename.to_lowercase().replace('_', " ");
-    let normalized_target_base = target_base.to_lowercase().replace('_', " ");
-
-    // Fuzzy match threshold (0.0-1.0, higher = stricter)
-    // Using 0.98 to require near-exact matches and avoid false positives
-    // with names that share common prefixes like "Jürgen_"
-    const FUZZY_THRESHOLD: f64 = 0.98;
-
-    fn is_match(link: &str, normalized_target_file: &str, normalized_target_base: &str) -> bool {
-        let normalized_link = link.to_lowercase().replace('_', " ");
-
-        // Exact match
-        if normalized_link == *normalized_target_file || normalized_link == *normalized_target_base
-        {
-            return true;
-        }
-
-        // Also try matching against the raw link (without lowering, for Unicode chars)
-        let space_link = link.replace('_', " ");
-        let space_target_file = normalized_target_file.replace('_', " ");
-        let space_target_base = normalized_target_base.replace('_', " ");
-        if space_link == space_target_file || space_link == space_target_base {
-            return true;
-        }
-
-        // Fuzzy match using Jaro-Winkler similarity
-        let score = strsim::jaro_winkler(&normalized_link, normalized_target_file);
-        if score >= FUZZY_THRESHOLD {
-            return true;
-        }
-        let score_base = strsim::jaro_winkler(&normalized_link, normalized_target_base);
-        score_base >= FUZZY_THRESHOLD
-    }
-
-    // Other names the target is known by (frontmatter `aliases:`). Its
-    // stem is stored alongside the aliases, so look the note up by stem.
-    let mut alias_rows: Vec<(String, String)> = Vec::new();
-    {
-        let mut stmt = conn.prepare("SELECT filename, alias FROM note_aliases")?;
-        for row in stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))? {
-            alias_rows.push(row?);
-        }
-    }
-    let aliased_files: HashSet<&str> = alias_rows
-        .iter()
-        .filter(|(_, alias)| alias.to_lowercase().replace('_', " ") == normalized_target_base)
-        .map(|(f, _)| f.as_str())
-        .collect();
-    let target_aliases: HashSet<String> = alias_rows
-        .iter()
-        .filter(|(f, _)| aliased_files.contains(f.as_str()))
-        .map(|(_, alias)| alias.to_lowercase().replace('_', " "))
-        .collect();
+    let matcher = LinkMatcher::new(&conn, target_filename)?;
 
     // note_links aggregates every link found in a note's body (which includes
     // todo lines, since todos are just regular body text), so a single scan
@@ -105,9 +142,7 @@ pub fn get_backlinks(
 
     for row in rows {
         let (doc_filename, link) = row?;
-        if is_match(&link, &normalized_target_file, &normalized_target_base)
-            || target_aliases.contains(&link.to_lowercase().replace('_', " "))
-        {
+        if matcher.matches(&link) {
             backlinks.insert(doc_filename);
         }
     }
@@ -142,6 +177,70 @@ pub fn get_backlinks(
     result.sort_by(|a, b| b.0.cmp(&a.0));
 
     Ok(result.into_iter().map(|(_, f)| f).collect())
+}
+
+/// A section (segment) of a note that links to the target note.
+#[derive(Debug, serde::Serialize)]
+pub struct BacklinkBlock {
+    pub filename: String,
+    pub start_line: i64,
+    pub end_line: i64,
+    pub breadcrumb: String,
+    pub text: String,
+}
+
+/// The sections of every backlinking note whose own text links to
+/// `target_filename`, notes newest first, sections in file order. A note
+/// whose link isn't in any section's text (e.g. only in its frontmatter)
+/// gets one entry with empty text at line 1.
+pub fn get_backlink_blocks(
+    db_path: &Path,
+    target_filename: &str,
+) -> Result<Vec<BacklinkBlock>, Box<dyn std::error::Error>> {
+    use crate::markdown_parser::{convert_dates_to_wiki_links, extract_links};
+
+    let files = get_backlinks(db_path, target_filename)?;
+    let conn = crate::commands::open_db_with_schema(db_path)?;
+    let matcher = LinkMatcher::new(&conn, target_filename)?;
+    let mut stmt = conn.prepare(
+        "SELECT start_line, end_line, breadcrumb, text FROM segments
+         WHERE filename = ?1 ORDER BY start_line",
+    )?;
+
+    let mut blocks = Vec::new();
+    for file in files {
+        let before = blocks.len();
+        let rows = stmt.query_map([&file], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, String>(3)?))
+        })?;
+        for row in rows {
+            let (start_line, end_line, breadcrumb, text) = row?;
+            // Segment links cascade from the whole document, so look at the
+            // section's own text to find where the link actually is.
+            if extract_links(&convert_dates_to_wiki_links(&text))
+                .iter()
+                .any(|link| matcher.matches(link))
+            {
+                blocks.push(BacklinkBlock {
+                    filename: file.clone(),
+                    start_line,
+                    end_line,
+                    breadcrumb,
+                    text,
+                });
+            }
+        }
+        if blocks.len() == before {
+            blocks.push(BacklinkBlock {
+                filename: file.clone(),
+                start_line: 1,
+                end_line: 1,
+                breadcrumb: file.clone(),
+                text: String::new(),
+            });
+        }
+    }
+    Ok(blocks)
 }
 
 #[cfg(test)]
@@ -212,6 +311,44 @@ mod tests {
         assert_eq!(backlinks.len(), 1);
         assert_eq!(backlinks[0], "doc1.md");
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_get_backlink_blocks() -> Result<(), Box<dyn std::error::Error>> {
+        let temp_dir = TempDir::new()?;
+        let notes = temp_dir.path().join("notes");
+        std::fs::create_dir_all(&notes)?;
+        let db_path = temp_dir.path().join("test.db");
+
+        std::fs::write(
+            notes.join("meeting.md"),
+            "---\ntitle: Meeting\n---\n# Intro\nNothing here\n## Topic\nTalked about [[target]]\n# Other\nNo link\n",
+        )?;
+        std::fs::write(
+            notes.join("front.md"),
+            "---\nproject: \"[[target]]\"\n---\nBody\n",
+        )?;
+        std::fs::write(notes.join("unrelated.md"), "# A\n[[other]]\n")?;
+        crate::markdown_parser::parse_markdown_directory(&notes, &db_path)?;
+
+        // Works for a target note that doesn't exist yet.
+        let blocks = get_backlink_blocks(&db_path, "target.md")?;
+        let meeting: Vec<_> = blocks
+            .iter()
+            .filter(|b| b.filename == "meeting.md")
+            .collect();
+        assert_eq!(meeting.len(), 1);
+        assert_eq!(meeting[0].start_line, 6);
+        assert!(meeting[0].text.contains("Talked about [[target]]"));
+        assert_eq!(meeting[0].breadcrumb, "meeting.md > Intro");
+
+        let front: Vec<_> = blocks.iter().filter(|b| b.filename == "front.md").collect();
+        assert_eq!(front.len(), 1);
+        assert_eq!(front[0].start_line, 1);
+        assert!(front[0].text.is_empty());
+
+        assert!(blocks.iter().all(|b| b.filename != "unrelated.md"));
         Ok(())
     }
 }

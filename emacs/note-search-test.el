@@ -447,4 +447,75 @@
     (should (equal (note-search--capture-context-line time "/src/a b/main.rs" 42)
                    "Created: 2026-11-04 14:32 from [main.rs:42](</src/a b/main.rs>)"))))
 
+;;;; Inline backlinks
+
+(defconst note-search-test--blocks
+  '((:filename "meeting.md" :start_line 6 :end_line 7 :breadcrumb "meeting.md > Intro"
+     :text "## Topic   \n\nTalked about [[target]]")
+    (:filename "front.md" :start_line 1 :end_line 1 :breadcrumb "front.md" :text "")))
+
+(defmacro note-search-test--with-backlinks (file content &rest body)
+  "Visit FILE (in a temp notes dir) holding CONTENT with stubbed backlinks."
+  (declare (indent 2))
+  `(note-search-test--with-notes
+     (let* ((path (expand-file-name ,file dir))
+            (note-search-backlinks-inline t))
+       (when ,content (note-search-test--write path ,content))
+       (cl-letf (((symbol-function 'note-search--backlink-blocks)
+                  (lambda (_) note-search-test--blocks)))
+         (let ((buf (find-file-noselect path)))
+           (unwind-protect
+               (with-current-buffer buf
+                 (note-search-backlinks-refresh)
+                 ,@body)
+             (with-current-buffer buf (set-buffer-modified-p nil))
+             (kill-buffer buf)))))))
+
+(ert-deftest note-search-test-backlinks-format ()
+  (let ((note-search-notes-directory "/n/"))
+    (let ((text (note-search--backlinks-format note-search-test--blocks)))
+      (should (equal (substring-no-properties text)
+                     (concat "─── Linked from 2 sections ───\n\n"
+                             "meeting.md › Intro:6\n  ## Topic\n\n  Talked about [[target]]\n"
+                             "\nfront.md:1\n")))
+      (should (equal (get-text-property (string-search "Talked" text) 'note-search-loc text)
+                     '("/n/meeting.md" . 8))))))
+
+(ert-deftest note-search-test-backlinks-not-saved ()
+  (note-search-test--with-backlinks "target.md" "# Target\nbody"
+    (should (string-search "Linked from 2 sections" (buffer-string)))
+    (should-not (buffer-modified-p))
+    (should (get-text-property (1- (point-max)) 'read-only))
+    (goto-char (point-min))
+    (end-of-line 2)
+    (insert " more")
+    (save-buffer)
+    (should (equal (with-temp-buffer (insert-file-contents path) (buffer-string))
+                   "# Target\nbody more"))
+    (should (string-search "Linked from" (buffer-string)))
+    (should-not (buffer-modified-p))))
+
+(ert-deftest note-search-test-backlinks-new-page ()
+  (note-search-test--with-backlinks "new page.md" nil
+    (should-not (file-exists-p buffer-file-name))
+    (should (string-prefix-p "─── Linked from" (buffer-string)))
+    (should-not (buffer-modified-p))
+    (goto-char (point-min))
+    (insert "Hello\n")
+    (save-buffer)
+    (should (equal (with-temp-buffer (insert-file-contents path) (buffer-string))
+                   "Hello\n"))))
+
+(ert-deftest note-search-test-backlinks-visit-and-toggle ()
+  (note-search-test--with-backlinks "target.md" "body\n"
+    (let (visited)
+      (cl-letf (((symbol-function 'note-search--visit) (lambda (loc) (setq visited loc))))
+        (goto-char (point-min))
+        (search-forward "Talked")
+        (note-search-backlinks-visit))
+      (should (equal visited (cons (expand-file-name "meeting.md" dir) 8))))
+    (note-search-backlinks-toggle)
+    (should (equal (buffer-string) "body\n"))
+    (should-not (buffer-modified-p))))
+
 ;;; note-search-test.el ends here

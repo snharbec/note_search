@@ -61,6 +61,8 @@ These mirror the Neovim plugin's `<leader>n` keys.
 | `SPC n g` | `note-search-agenda-jump` | Agenda: open the todo on this line |
 | `SPC n D` | `note-search-agenda-done` | Agenda: mark the todo on this line done |
 | `SPC n i` | `note-search-info-toggle` | Side panel with the note's fields, tags, links, open todos and backlinks; follows the note you edit. `RET` opens a link/backlink/todo, `g` refreshes, `q` closes |
+| `SPC n b` | `note-search-backlinks-toggle` | Show or hide the sections of other notes that link to this one, at the end of the buffer (shown automatically on open, see below). `RET` on a line opens that line of the linking note |
+| `SPC n o` | `note-search-open-page` | Open a note by name; link targets without a note are offered too and open as an empty page that shows only its backlinks |
 | `SPC n v` | `note-search-export` | Export the note to styled HTML (`note_search export`) and open it; `C-u` picks pdf/docx/odt/html via pandoc. Output goes to the temp directory |
 | `SPC n V` | `markdown-live-preview-mode` | Live preview; set `markdown-command` to `pandoc -f markdown+wikilinks_title_after_pipe -t html --standalone --quiet` so `[[links]]` render |
 | `SPC n q` | `note-search-quick-capture` | Capture buffer; saving (`:w`, `C-s`, `C-c C-c`) appends it to today's daily note, with a `Created:` line holding the time and a link to the file you started from (`[[note]]`, or a path link for other files) |
@@ -92,6 +94,17 @@ Without a default key: `note-search-browser-history` (import browser history).
 In insert state, `/` waits `note-search-insert-timeout` (0.6 s) for the next key; any other key
 (or no key) types a plain `/`. Typing `@` followed by part of a note name offers completion that
 inserts `[[name]]`.
+
+### Backlinks in the note
+
+Opening a note (or following a `[[link]]` to a note that doesn't exist yet) adds a read-only
+"Linked from N sections" part to the end of the buffer: each heading section of another note
+whose own text links here, with its location (`file › heading:line`). `RET` (or `mouse-2`) on
+a line opens the linking note at that line. The part is never written to the file and doesn't
+mark the buffer modified; a page that only has backlinks creates no file until you type
+something and save. It reflects the database, so it changes after the
+next import (or with `web --watch`); `note-search-backlinks-toggle` twice re-reads it. Turn
+it off with `note-search-backlinks-inline`.
 
 ### On save
 

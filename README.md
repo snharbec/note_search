@@ -57,6 +57,7 @@ note_search [OPTIONS] [COMMAND]
 - `backlinks`: List documents that link to a given markdown file
   - `<FILENAME>`: Filename to find backlinks for (e.g., `note_search backlinks myfile.md`)
   - `--markdown`: Output backlinks as markdown links instead of plain filenames
+  - `--blocks`: Output, as JSON, the heading sections whose own text links to the file (`filename`, `start_line`, `end_line`, `breadcrumb`, `text`); a note that links only from its frontmatter gives one entry with empty text at line 1. Works for a file that doesn't exist yet
 - `list-names`: List all note names (filenames without path and extension)
   - See [Listing Note Names](#listing-note-names) below
 - `info`: Display all information for a given document
