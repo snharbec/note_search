@@ -1849,6 +1849,163 @@ While shown it follows the note you are editing."
                                    '((side . right) (window-width . 0.33)))
     (note-search--info-hooks t)))
 
+;;;; Inline backlinks
+
+(defcustom note-search-backlinks-inline t
+  "Non-nil shows the sections linking to a note at the end of its buffer.
+The section is read-only and never written to the file."
+  :type 'boolean)
+
+(defface note-search-backlinks-header '((t :inherit shadow :weight bold))
+  "Face of the backlinks heading and of each linking section's location.")
+
+(defvar-local note-search--backlinks-start nil
+  "Marker where the inline backlinks section begins, or nil.")
+
+(defvar-keymap note-search-backlinks-map
+  :doc "Keys on the inline backlinks section."
+  "RET" #'note-search-backlinks-visit
+  "<mouse-2>" #'note-search-backlinks-visit)
+
+(defun note-search--backlink-blocks (file)
+  "Sections linking to FILE, as plists from `note_search backlinks --blocks'."
+  (pcase-let ((`(,code . ,out)
+               (note-search--run "backlinks" "--blocks"
+                                 (file-relative-name file (note-search-notes-dir)))))
+    (when (and (eq code 0) (string-match "^\\[" out))
+      (json-parse-string (substring out (match-beginning 0))
+                         :object-type 'plist :array-type 'list))))
+
+(defun note-search--backlinks-format (blocks)
+  "Text of the backlinks section for BLOCKS; each line knows its location."
+  (let ((dir (note-search-notes-dir)) parts)
+    (dolist (b blocks)
+      (let* ((file (expand-file-name (plist-get b :filename) dir))
+             (start (plist-get b :start_line))
+             (crumb (string-replace " > " " › " (plist-get b :breadcrumb)))
+             (lines (split-string (string-trim-right (plist-get b :text)) "\n")))
+        (push (propertize (format "%s:%d\n" crumb start)
+                          'note-search-loc (cons file start)
+                          'font-lock-face 'note-search-backlinks-header)
+              parts)
+        (unless (equal lines '(""))
+          (seq-do-indexed
+           (lambda (line i)
+             ;; No trailing whitespace: cleanup hooks on save must not touch it.
+             (push (propertize (concat (string-trim-right (concat "  " line)) "\n")
+                               'note-search-loc (cons file (+ start i)))
+                   parts))
+           lines))
+        (push "\n" parts)))
+    ;; Don't end with a blank line, which trailing-line cleanup would delete.
+    (concat (propertize (format "─── Linked from %d section%s ───\n\n" (length blocks)
+                                (if (= (length blocks) 1) "" "s"))
+                        'font-lock-face 'note-search-backlinks-header)
+            (apply #'concat (nreverse (cdr parts))))))
+
+(defun note-search--backlinks-remove ()
+  "Delete the inline backlinks section, leaving the buffer's modified flag."
+  (when note-search--backlinks-start
+    (let ((inhibit-read-only t) (inhibit-modification-hooks t) (buffer-undo-list t)
+          (modified (buffer-modified-p)))
+      (delete-region note-search--backlinks-start (point-max))
+      (set-marker note-search--backlinks-start nil)
+      (setq note-search--backlinks-start nil)
+      (restore-buffer-modified-p modified))))
+
+(defun note-search--backlinks-insert (blocks)
+  "Show BLOCKS as a read-only section at the end of the buffer."
+  (note-search--backlinks-remove)
+  (when blocks
+    (save-excursion
+      (let ((inhibit-read-only t) (inhibit-modification-hooks t) (buffer-undo-list t)
+            (modified (buffer-modified-p)))
+        (goto-char (point-max))
+        (let ((beg (point)))
+          (insert (cond ((bobp) "") ((bolp) "\n") (t "\n\n"))
+                  (note-search--backlinks-format blocks))
+          ;; Insertion type t: text typed where the section starts goes before it.
+          (setq note-search--backlinks-start (copy-marker beg t)))
+        (add-text-properties note-search--backlinks-start (point-max)
+                             (list 'read-only t 'keymap note-search-backlinks-map
+                                   'follow-link t 'note-search-backlinks t))
+        (restore-buffer-modified-p modified)))))
+
+(defun note-search--backlinks-write (start end)
+  "Write the buffer without the inline backlinks section.
+For `write-region-annotate-functions': START and END are the region being
+written; text from the section on is left out."
+  (when (and note-search--backlinks-start (not (stringp start)))
+    (let ((text (buffer-substring-no-properties
+                 (or start (point-min))
+                 (min (or end (point-max)) note-search--backlinks-start))))
+      ;; write-region writes this buffer instead, then kills it.
+      (set-buffer (generate-new-buffer " *note-search-write*" t))
+      (insert text)
+      (setq-local write-region-post-annotation-function #'kill-buffer)))
+  nil)
+
+(defun note-search-backlinks-visit ()
+  "Open the note line the backlinks section shows at point."
+  (interactive)
+  (pcase-let ((`(,file . ,line) (or (get-text-property (point) 'note-search-loc)
+                                    (user-error "No backlink here"))))
+    (note-search--visit (cons file line))))
+
+(defun note-search-backlinks-refresh ()
+  "Show the sections linking to this note at the end of the buffer."
+  (interactive)
+  (unless (note-search--info-note-p buffer-file-name)
+    (user-error "Buffer is not a note in %s" (note-search-notes-dir)))
+  (add-hook 'write-region-annotate-functions #'note-search--backlinks-write nil t)
+  ;; Reverting replaces the text; take the section out first, then rebuild it.
+  (add-hook 'before-revert-hook #'note-search--backlinks-remove nil t)
+  (add-hook 'after-revert-hook #'note-search-backlinks-refresh nil t)
+  (note-search--backlinks-insert (note-search--backlink-blocks buffer-file-name)))
+
+;;;###autoload
+(defun note-search-backlinks-toggle ()
+  "Show or hide the inline section of notes linking to this one."
+  (interactive)
+  (if note-search--backlinks-start
+      (progn (note-search--backlinks-remove)
+             (remove-hook 'before-revert-hook #'note-search--backlinks-remove t)
+             (remove-hook 'after-revert-hook #'note-search-backlinks-refresh t))
+    (note-search-backlinks-refresh)
+    (unless note-search--backlinks-start (message "No backlinks"))))
+
+(defun note-search--backlinks-auto ()
+  "Show inline backlinks for a note when `note-search-backlinks-inline' is set."
+  (when (and note-search-backlinks-inline (note-search--info-note-p buffer-file-name))
+    (note-search-backlinks-refresh)))
+
+(defun note-search--find-note-file (name)
+  "Return the note file named NAME (case, _ and space ignored), or nil."
+  (let ((re (concat "\\`" (note-search--name-regexp (downcase name))
+                    "\\.\\(md\\|markdown\\)\\'"))
+        (case-fold-search t))
+    (seq-some (lambda (f)
+                (when (string-match-p re (file-name-nondirectory f))
+                  (expand-file-name f (note-search-notes-dir))))
+              (note-search--fd (note-search-notes-dir) "--extension" "md"))))
+
+;;;###autoload
+(defun note-search-open-page (name)
+  "Open the note NAME, or an empty buffer for it if it doesn't exist yet.
+Candidates are note names and link targets, so a page that is only linked
+to can be opened; its buffer then shows just the backlinks, and nothing is
+written until you save."
+  (interactive
+   (list (completing-read "Page: "
+                          (delete-dups
+                           (append (note-search--note-names)
+                                   (seq-remove (lambda (l) (string-match-p "://" l))
+                                               (note-search-links)))))))
+  (when (string-empty-p name) (user-error "No page given"))
+  (find-file (or (note-search--find-note-file name)
+                 (expand-file-name (concat name note-search-suffix)
+                                   (note-search-notes-dir)))))
+
 ;;;; Export
 
 (defun note-search--export-command (file out format)
@@ -1994,7 +2151,9 @@ With \\[universal-argument]: pick FORMAT (pdf, docx, odt, html) and convert the 
         (add-hook 'before-save-hook #'note-search--before-save nil t)
         (add-hook 'after-save-hook #'note-search--schedule-refresh nil t)
         (when (and note-search-exec-auto-execute (note-search--markdown-file-p))
-          (note-search-exec-process)))
+          (note-search-exec-process))
+        (note-search--backlinks-auto))
+    (note-search--backlinks-remove)
     (remove-hook 'completion-at-point-functions #'note-search-at-capf t)
     (remove-hook 'before-save-hook #'note-search--before-save t)
     (remove-hook 'after-save-hook #'note-search--schedule-refresh t)))
