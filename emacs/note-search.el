@@ -1298,6 +1298,34 @@ Longest names first; `_', `-' and space match each other; case is ignored."
 (defvar-local note-search--capture-context nil
   "Line recording when and where the capture was started.")
 
+(defvar-local note-search--capture-title nil
+  "Heading of a `note-search-daily-subnote' buffer, or nil.")
+
+(defun note-search--subnote-body (title content time)
+  "Daily sub-note text for TITLE and CONTENT, written at TIME.
+The same block smarthistory's create-note dialog writes: a level-3
+heading of TITLE plus every [[link]] and #tag of TITLE and CONTENT it
+doesn't already contain, a [time:: HH:MM] line, then CONTENT."
+  (let* ((title (string-trim title))
+         (content (string-trim content))
+         (combined (concat title "\n" content))
+         (heading title)
+         (pos 0) links tags)
+    (while (string-match "\\[\\[\\(.*?\\)\\]\\]" combined pos)
+      (cl-pushnew (match-string 0 combined) links :test #'equal)
+      (setq pos (match-end 0)))
+    (setq pos 0)
+    (while (string-match "\\(?:\\`\\|[^[:alnum:]_]\\)#\\([[:alnum:]_-]+\\)" combined pos)
+      (cl-pushnew (match-string 1 combined) tags :test #'equal)
+      (setq pos (match-end 1)))
+    (dolist (link (nreverse links))
+      (unless (string-search link heading)
+        (setq heading (string-trim-left (concat heading " " link)))))
+    (dolist (tag (nreverse tags))
+      (unless (string-search tag heading)
+        (setq heading (string-trim-left (concat heading " #" tag)))))
+    (format "### %s\n[time:: %s]\n%s" heading (format-time-string "%H:%M" time) content)))
+
 (defun note-search--capture-context-line (time &optional file line)
   "\"Created: TIME\", plus a link to FILE at LINE when FILE is non-nil.
 A note in the notes directory gets a [[link]], any other file a path link."
@@ -1312,8 +1340,11 @@ A note in the notes directory gets a [[link]], any other file a path link."
 (defun note-search--capture-submit ()
   "Send the capture buffer to `note_search create-note -t daily'."
   (let ((text (string-trim-right (buffer-string))))
-    (if (string-match-p "\\`[ \t\n]*\\(###[ \t\n]*\\)?\\'" text)
+    (if (and (string-match-p "\\`[ \t\n]*\\(###[ \t\n]*\\)?\\'" text)
+             (string-blank-p (or note-search--capture-title "")))
         (message "Discarded empty note")
+      (when note-search--capture-title
+        (setq text (note-search--subnote-body note-search--capture-title text nil)))
       ;; The context goes right below the first line (the ### heading).
       (when note-search--capture-context
         (setq text (if (string-match "\n" text)
@@ -1355,6 +1386,28 @@ The note records the time and links the file you started from, if any."
       (set-buffer-modified-p nil))
     (pop-to-buffer buf '(display-buffer-below-selected))
     (goto-char (point-max))
+    (note-search--enter-insert)))
+
+;;;###autoload
+(defun note-search-daily-subnote (title)
+  "Add a sub-note with heading TITLE to today's daily note.
+Asks for TITLE, then opens a buffer for the content; saving it (C-s, :w,
+C-c C-c) appends `### TITLE' with a [time:: HH:MM] line and the content
+to the daily note's Yournal section, like smarthistory's create-note
+dialog.  [[links]] and #tags from the content are added to the heading."
+  (interactive (list (read-string "Sub-note title: ")))
+  (let ((buf (generate-new-buffer "note-search-daily-subnote")))
+    (with-current-buffer buf
+      (when (fboundp 'markdown-mode) (markdown-mode))
+      (setq buffer-file-name (expand-file-name "note-search-daily-subnote.md"
+                                               temporary-file-directory))
+      (add-hook 'write-contents-functions #'note-search--capture-submit nil t)
+      (note-search-capture-mode 1)
+      (setq note-search--capture-title title)
+      (setq header-line-format
+            (format "### %s   (save: C-c C-c or :w, discard: C-c C-k)" title))
+      (set-buffer-modified-p nil))
+    (pop-to-buffer buf '(display-buffer-below-selected))
     (note-search--enter-insert)))
 
 ;;;; URL / JIRA issue at point -> note link

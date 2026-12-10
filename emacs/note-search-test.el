@@ -522,4 +522,33 @@
     (should-not (overlays-in (point-min) (point-max)))
     (should-not (buffer-modified-p))))
 
+;;;; Daily sub-note
+
+(ert-deftest note-search-test-subnote-body ()
+  (let ((time (encode-time '(0 7 9 10 12 2026))))
+    (should (equal (note-search--subnote-body "My Note [[Other]] #todo" "body of #idea with [[Link]]\n## Sub" time)
+                   (concat "### My Note [[Other]] #todo [[Link]] #idea\n[time:: 09:07]\n"
+                           "body of #idea with [[Link]]\n## Sub")))
+    (should (equal (note-search--subnote-body "  Plain  " "" time) "### Plain\n[time:: 09:07]\n"))
+    ;; A # inside a word or link is no tag.
+    (should (equal (note-search--subnote-body "T" "C#x [[a#b]]" time)
+                   "### T [[a#b]]\n[time:: 09:07]\nC#x [[a#b]]"))))
+
+(ert-deftest note-search-test-daily-subnote-saves-via-cli ()
+  (let (sent)
+    (cl-letf (((symbol-function 'make-process)
+               (lambda (&rest args) (setq sent (plist-get args :command)) nil))
+              ((symbol-function 'pop-to-buffer) (lambda (buf &rest _) (set-buffer buf))))
+      (note-search-daily-subnote "Standup [[team]]")
+      (let ((buf (current-buffer)))
+        (insert "Talked about #release")
+        (save-buffer)
+        (should (equal (butlast sent) (list note-search-command "create-note" "-t" "daily")))
+        (should (string-match-p
+                 "\\`### Standup \\[\\[team\\]\\] #release\n\\[time:: [0-9:]+\\]\nTalked about #release\\'"
+                 (car (last sent))))
+        (should-not (file-exists-p buffer-file-name))
+        (with-current-buffer buf (set-buffer-modified-p nil))
+        (kill-buffer buf)))))
+
 ;;; note-search-test.el ends here
