@@ -32,6 +32,7 @@ local function build_cmd()
 	end
 	return cmd
 end
+M.build_cmd = build_cmd
 
 --- Execute note_search command and return results
 --- Whether `line` is note_search's "nothing found" message rather than a result.
