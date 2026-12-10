@@ -81,6 +81,11 @@ M.defaults = {
 	frontmatter = {
 		enabled = true,               -- Update "updated" attribute in frontmatter on save
 	},
+	-- Sections of other notes linking to a note, shown under its last line
+	backlinks = {
+		enabled = true,               -- Show them when a note is opened
+		max_lines = 8,                -- Text lines shown per section
+	},
 }
 
 function M.setup(opts)
@@ -90,6 +95,8 @@ function M.setup(opts)
 	require("note_search.markdown-exec").setup(M.config.exec)
 	-- Setup frontmatter "updated" attribute handling
 	require("note_search.frontmatter").setup(M.config.frontmatter)
+	-- Setup backlinks shown in the note
+	require("note_search.backlinks").setup(M.config.backlinks)
 	-- Setup @-triggered completion for inserting note links
 	require("note_search.at_completion").setup(M.config)
 end

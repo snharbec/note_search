@@ -66,6 +66,12 @@ require("note_search").setup({
     enabled = true,              -- Maintain "updated" attribute on save (default: true)
     format = "%Y-%m-%d %H:%M:%S", -- Timestamp format for the "updated" attribute
   },
+
+  -- Backlinks shown in the note
+  backlinks = {
+    enabled = true,              -- Show them when a note is opened
+    max_lines = 8,               -- Text lines shown per linking section
+  },
   
   -- Note types
   types = {
@@ -179,6 +185,12 @@ require("note_search").setup({
 - `<leader>nst` - Search note body
 - `<leader>nsx` - Search TODOs
 
+**Backlinks:**
+
+- `<leader>nb` - Pick a section linking to this note and jump to it
+- `<leader>nB` - Show/hide the backlinks under the note
+- `<leader>no` - Open a page by name, including link targets without a note
+
 ### Insert Mode
 
 **Link Insertion (press `.` then):**
@@ -200,8 +212,25 @@ require("note_search").setup({
 :NoteTypeInsertFile           -- Insert link to last file
 :NoteTypeInsertBlock          -- Insert selection as code block
 :NoteBacklinks                -- Show notes linking to current file
+:NoteBacklinksPick            -- Pick a section linking here and jump to it
+:NoteBacklinksToggle          -- Show/hide the backlinks under the note
+:NoteOpenPage [name]          -- Open a note, or an empty page for a linked-only name
 :NoteSearchRanked [phrase]    -- Sections that best match a phrase (keywords + meaning)
 ```
+
+## Backlinks in the Note
+
+Opening a note (or a note that doesn't exist yet but is linked to) shows,
+under its last line, each heading section of another note whose own text
+links here: its location (`file › heading:line`) and up to
+`backlinks.max_lines` lines of its text. They are virtual lines, so they
+are never saved, undone or counted as a change; a linked-only page creates
+no file until you type something and `:w`.
+
+The cursor can't move into virtual lines: `<leader>nb` opens the same
+sections in a picker with preview and jumps to the chosen one. The list
+comes from the database, so it changes after the next import;
+`<leader>nB` twice re-reads it. Uses `note_search backlinks --blocks`.
 
 ## Markdown Exec Blocks
 

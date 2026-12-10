@@ -151,6 +151,16 @@ a candidate replaces `@query` with `[[NoteName]]` and parks the
 cursor right after the closing brackets. Triggered automatically; no
 keymap setup required.
 
+### 10. Backlinks in the Note
+
+Opening a note shows the heading sections of other notes that link to it as
+virtual lines under its last line (never saved). `<leader>nb` jumps to one
+through a picker, `<leader>nB` shows/hides them, and `<leader>no` opens a page
+by name, including one that is only linked to (it then shows just its
+backlinks). Module `note_search.backlinks`: `pick()`, `toggle()`,
+`open_page(name)`; options under `backlinks` in `setup` (see
+`lua/note_search/README.md`).
+
 ## API Reference
 
 ### Setup Options
