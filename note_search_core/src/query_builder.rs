@@ -532,9 +532,14 @@ impl QueryBuilder {
         match rank.filter(|_| use_rank) {
             Some(q) => {
                 let p = self.param(Parameter::Text(q));
-                self.query.push_str(&format!(
-                    "LEFT JOIN (SELECT rowid AS fts_rowid, {NOTES_BM25} AS fts_rank FROM notes_fts WHERE notes_fts MATCH {p}) r ON r.fts_rowid = m.rowid "
+                // MATERIALIZED: otherwise SQLite flattens the join and runs
+                // the MATCH again for every matching row (minutes for a
+                // long phrase of common words).
+                self.query.insert_str(0, &format!(
+                    "WITH r AS MATERIALIZED (SELECT rowid AS fts_rowid, {NOTES_BM25} AS fts_rank FROM notes_fts WHERE notes_fts MATCH {p}) "
                 ));
+                self.query
+                    .push_str("LEFT JOIN r ON r.fts_rowid = m.rowid ");
                 true
             }
             None => false,
@@ -642,9 +647,12 @@ impl QueryBuilder {
         match rank.filter(|_| use_rank) {
             Some(q) => {
                 let p = self.param(Parameter::Text(q));
-                self.query.push_str(&format!(
-                    "LEFT JOIN (SELECT rowid AS fts_rowid, bm25(segments_fts) AS fts_rank FROM segments_fts WHERE segments_fts MATCH {p}) r ON r.fts_rowid = e.id "
+                // MATERIALIZED, as in `build_note_base_query`.
+                self.query.insert_str(0, &format!(
+                    "WITH r AS MATERIALIZED (SELECT rowid AS fts_rowid, bm25(segments_fts) AS fts_rank FROM segments_fts WHERE segments_fts MATCH {p}) "
                 ));
+                self.query
+                    .push_str("LEFT JOIN r ON r.fts_rowid = e.id ");
                 true
             }
             None => false,
