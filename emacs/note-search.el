@@ -1047,8 +1047,13 @@ insert link, open in other window, show backlinks.
   "Show the heading sections that best match PHRASE, best first.
 Ranks by keyword relevance (any of the words counts) and, when
 note_search runs with EMBEDDING_MODEL set, by meaning too.  Use it when
-you don't remember the exact words."
-  (interactive "sSearch (best match): ")
+you don't remember the exact words.  Interactively, PHRASE is the
+active region's text, otherwise it is read from the minibuffer."
+  (interactive
+   (list (if (use-region-p)
+             (prog1 (buffer-substring-no-properties (region-beginning) (region-end))
+               (deactivate-mark))
+           (read-string "Search (best match): "))))
   (when (string-blank-p phrase)
     (user-error "Nothing to search for"))
   (note-search--pick "Best matches: "

@@ -48,7 +48,7 @@ These mirror the Neovim plugin's `<leader>n` keys.
 | `SPC n s l` | `note-search-live-search` | Search as you type |
 | `SPC n L` | `note-search-list` | All notes, newest first; narrow with `@link #tag word` (all must match). `C-M-i` completes `@note`, `#tag` and `[attr:value]`; `C-o` note actions; `C-s` switches to segments |
 | `SPC n S` | `note-search-segments` | Same for heading sections (segments); opens at the heading. `C-M-i` completes like `SPC n L`; `C-o` note actions (open in other window goes to the section); `C-s` switches to `note-search-open-note` |
-| `SPC n s m` | `note-search-ranked-search` | Sections that best match a phrase (keywords, plus meaning with `EMBEDDING_MODEL`); for when you don't know the exact words |
+| `SPC n b`, `SPC n s m` | `note-search-ranked-search` | Sections that best match the selected text or, without a selection, a phrase you type (keywords, plus meaning with `EMBEDDING_MODEL`); for when you don't know the exact words |
 | `SPC n s b` | `note-search-search-body` | Text in note bodies |
 | `SPC n s B` | `note-search-search-backlinks` | Notes linking to the `[[link]]` at point |
 | `SPC n s R` | `note-search-references` | Notes linking to the current note |
@@ -61,7 +61,7 @@ These mirror the Neovim plugin's `<leader>n` keys.
 | `SPC n g` | `note-search-agenda-jump` | Agenda: open the todo on this line |
 | `SPC n D` | `note-search-agenda-done` | Agenda: mark the todo on this line done |
 | `SPC n i` | `note-search-info-toggle` | Side panel with the note's fields, tags, links, open todos and backlinks; follows the note you edit. `RET` opens a link/backlink/todo, `g` refreshes, `q` closes |
-| `SPC n b` | `note-search-backlinks-toggle` | Show or hide the sections of other notes that link to this one, at the end of the buffer (shown automatically on open, see below). `RET` on a line opens that line of the linking note |
+| `SPC n B` | `note-search-backlinks-toggle` | Show or hide the sections of other notes that link to this one, at the end of the buffer (shown automatically on open, see below). `RET` on a line opens that line of the linking note |
 | `SPC n o` | `note-search-open-page` | Open a note by name; link targets without a note are offered too and open as an empty page that shows only its backlinks |
 | `SPC n v` | `note-search-export` | Export the note to styled HTML (`note_search export`) and open it; `C-u` picks pdf/docx/odt/html via pandoc. Output goes to the temp directory |
 | `SPC n V` | `markdown-live-preview-mode` | Live preview; set `markdown-command` to `pandoc -f markdown+wikilinks_title_after_pipe -t html --standalone --quiet` so `[[links]]` render |

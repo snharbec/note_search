@@ -65,6 +65,24 @@
                  '("search" "db migration")))
   (should (member "--format" (note-search--ranked-args "x"))))
 
+(ert-deftest note-search-test-ranked-search-uses-region ()
+  (let (phrase)
+    (cl-letf (((symbol-function 'note-search--pick) #'ignore)
+              ((symbol-function 'note-search--lines)
+               (lambda (&rest args) (setq phrase (cadr args)) '("x")))
+              ((symbol-function 'read-string) (lambda (&rest _) "typed words")))
+      (with-temp-buffer
+        (transient-mark-mode 1)
+        (insert "before selected words after")
+        (set-mark 8)
+        (goto-char 22)
+        (activate-mark)
+        (call-interactively #'note-search-ranked-search)
+        (should (equal phrase "selected words"))
+        (should-not (region-active-p))
+        (call-interactively #'note-search-ranked-search)
+        (should (equal phrase "typed words"))))))
+
 (ert-deftest note-search-test-ranked-candidate ()
   (let ((cand (note-search--ranked-candidate
                "0.0164  6\t/n/daily/a.md\ta.md > Standup\t## Risiken / Über die Migration")))
