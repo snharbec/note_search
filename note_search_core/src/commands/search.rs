@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::env;
 use std::process;
 
-pub fn handle_todos_search(args: &TodoSearchArgs, database: &str) {
+pub fn handle_todos_search(args: &TodoSearchArgs, database: &str, sources: &[String]) {
     let mut criteria = build_todo_criteria(args, database);
 
     // Always populate note_dir from NOTE_SEARCH_DIR (needed for --show-updated
@@ -20,7 +20,7 @@ pub fn handle_todos_search(args: &TodoSearchArgs, database: &str) {
         criteria.base_path = note_dir;
     }
 
-    let database_service = DatabaseService::new(&criteria.database_path);
+    let database_service = DatabaseService::new(&criteria.database_path).with_sources(sources);
 
     match database_service.search_todos(&criteria) {
         Ok(results) => {
@@ -68,7 +68,7 @@ pub fn handle_todos_search(args: &TodoSearchArgs, database: &str) {
     }
 }
 
-pub fn handle_notes_search(args: &CommonSearchArgs, database: &str) {
+pub fn handle_notes_search(args: &CommonSearchArgs, database: &str, sources: &[String]) {
     let mut criteria = build_note_criteria(args, database);
 
     // Set base path for absolute path resolution using NOTE_SEARCH_DIR
@@ -78,7 +78,7 @@ pub fn handle_notes_search(args: &CommonSearchArgs, database: &str) {
         criteria.base_path = note_dir;
     }
 
-    let database_service = DatabaseService::new(&criteria.database_path);
+    let database_service = DatabaseService::new(&criteria.database_path).with_sources(sources);
 
     match with_relaxed_fallback(&criteria, |c| database_service.search_notes(c)) {
         Ok((results, relaxed)) => {

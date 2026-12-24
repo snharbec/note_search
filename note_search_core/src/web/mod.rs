@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use crate::database_service::{DatabaseService, NoteResult, TodoResult};
 use crate::search_criteria::SearchCriteria;
+use crate::sources::{filter_sql, Source};
 use crate::commands::backlinks::get_backlinks;
 use std::path::Path;
 
@@ -67,9 +68,17 @@ struct GraphResponse {
     edges: Vec<GraphEdge>,
 }
 
-pub async fn start_server(port: u16, database: String, watch: bool) {
+/// Serves the notes of `selected` data sources (empty = all). With `watch`,
+/// `import` is what gets re-imported periodically.
+pub async fn start_server(
+    port: u16,
+    database: String,
+    selected: Vec<String>,
+    watch: bool,
+    import: Vec<Source>,
+) {
     let note_dir = std::env::var("NOTE_SEARCH_DIR").unwrap_or_else(|_| ".".to_string());
-    let db_service = Arc::new(DatabaseService::new(&database));
+    let db_service = Arc::new(DatabaseService::new(&database).with_sources(&selected));
 
     // One-line startup banner so the user can confirm the binary they're
     // running is the one that's serving and which DB it is reading.
@@ -78,10 +87,11 @@ pub async fn start_server(port: u16, database: String, watch: bool) {
     eprintln!("  note_dir: {note_dir}");
 
     if watch {
-        let watch_dir = note_dir.clone();
         let watch_db_path = database.clone();
-        eprintln!("  watch: re-importing '{}' every 60s", watch_dir);
-        std::thread::spawn(move || watch_and_reimport(&watch_dir, &watch_db_path));
+        for source in &import {
+            eprintln!("  watch: re-importing '{}' every 60s", source.dir.display());
+        }
+        std::thread::spawn(move || watch_and_reimport(&import, &watch_db_path));
     }
 
     let app = Router::new()
@@ -102,26 +112,21 @@ pub async fn start_server(port: u16, database: String, watch: bool) {
     axum::serve(listener, app).await.unwrap();
 }
 
-/// Periodically re-imports `note_dir` into `db_path`, mirroring `import --watch`.
+/// Periodically re-imports `sources` into `db_path`, mirroring `import --watch`.
 /// Runs on its own OS thread for the lifetime of the web server.
-fn watch_and_reimport(note_dir: &str, db_path: &str) {
-    let input_path = std::path::Path::new(note_dir);
+fn watch_and_reimport(sources: &[Source], db_path: &str) {
     let db_path = std::path::Path::new(db_path);
     let mut file_mtimes = std::collections::HashMap::new();
 
-    if let Err(e) =
-        crate::commands::import::do_import_with_tracking(input_path, db_path, &mut file_mtimes, false)
-    {
-        eprintln!("web watch: initial import failed: {}", e);
-    }
-
     loop {
-        std::thread::sleep(std::time::Duration::from_secs(60));
-        if let Err(e) =
-            crate::commands::import::do_import_with_tracking(input_path, db_path, &mut file_mtimes, false)
-        {
-            eprintln!("web watch: import failed: {}", e);
+        for source in sources {
+            if let Err(e) =
+                crate::commands::import::do_import_with_tracking(source, db_path, &mut file_mtimes, false)
+            {
+                eprintln!("web watch: import of '{}' failed: {}", source.name, e);
+            }
         }
+        std::thread::sleep(std::time::Duration::from_secs(60));
     }
 }
 
@@ -258,8 +263,11 @@ async fn graph_handler(
         |e: rusqlite::Error| (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {e}"));
     let conn = db_service.connect().map_err(db_error)?;
 
+    let source_filter = filter_sql("filename", &db_service.sources);
     let mut notes_stmt = conn
-        .prepare("SELECT filename, title, header_fields FROM markdown_data")
+        .prepare(&format!(
+            "SELECT filename, title, header_fields FROM markdown_data WHERE {source_filter}"
+        ))
         .map_err(db_error)?;
     let notes: Vec<(String, Option<String>, Option<String>)> = notes_stmt
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
@@ -271,7 +279,7 @@ async fn graph_handler(
     let (nodes, lookup) = build_graph_nodes(&notes);
 
     let mut links_stmt = conn
-        .prepare("SELECT filename, link FROM note_links")
+        .prepare(&format!("SELECT filename, link FROM note_links WHERE {source_filter}"))
         .map_err(db_error)?;
     let links: Vec<(String, String)> = links_stmt
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
@@ -302,7 +310,7 @@ async fn note_handler(
         )
         .unwrap_or_else(|_| (Some("Not found".to_string()), format!("Could not find: {} (Path: {})", params.filename, full_path.display())));
 
-    let backlinks = get_backlinks(Path::new(&db_service.database_path), &params.filename).unwrap_or_default();
+    let backlinks = get_backlinks(Path::new(&db_service.database_path), &params.filename, &db_service.sources).unwrap_or_default();
     
     let content = body;
 
@@ -325,6 +333,7 @@ async fn tags_handler(
     let values = crate::commands::metadata::get_unique_values(
         Path::new(&db_service.database_path),
         "tag",
+        &db_service.sources,
     )
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {e}")))?;
     Ok(Json(ValuesResponse { values }))
@@ -336,6 +345,7 @@ async fn links_handler(
     let values = crate::commands::metadata::get_unique_values(
         Path::new(&db_service.database_path),
         "link",
+        &db_service.sources,
     )
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {e}")))?;
     Ok(Json(ValuesResponse { values }))
@@ -345,7 +355,7 @@ async fn attributes_handler(
     State(db_service): State<Arc<DatabaseService>>,
 ) -> Result<Json<ValuesResponse>, (StatusCode, String)> {
     let values =
-        crate::commands::metadata::get_all_attributes(Path::new(&db_service.database_path))
+        crate::commands::metadata::get_all_attributes(Path::new(&db_service.database_path), &db_service.sources)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {e}")))?;
     Ok(Json(ValuesResponse { values }))
 }
@@ -356,7 +366,7 @@ async fn attribute_values_handler(
 ) -> Result<Json<ValuesResponse>, (StatusCode, String)> {
     let field = format!("attr:{}", params.key);
     let values =
-        crate::commands::metadata::get_unique_values(Path::new(&db_service.database_path), &field)
+        crate::commands::metadata::get_unique_values(Path::new(&db_service.database_path), &field, &db_service.sources)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {e}")))?;
     Ok(Json(ValuesResponse { values }))
 }

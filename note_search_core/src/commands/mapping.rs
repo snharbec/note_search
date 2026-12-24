@@ -15,7 +15,7 @@ pub struct MappingConfig {
 #[cfg(test)]
 pub(crate) static CONFIG_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn config_path() -> std::path::PathBuf {
+pub(crate) fn config_path() -> std::path::PathBuf {
     match env::var("NOTE_SEARCH_CONFIG") {
         Ok(p) => Path::new(&p).to_path_buf(),
         Err(_) => {

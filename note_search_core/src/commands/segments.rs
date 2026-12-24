@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::env;
 use std::process;
 
-pub fn handle_segments_search(args: &SegmentSearchArgs, database: &str) {
+pub fn handle_segments_search(args: &SegmentSearchArgs, database: &str, sources: &[String]) {
     let mut criteria = build_segment_criteria(args, database);
 
     if criteria.absolute_path {
@@ -18,7 +18,7 @@ pub fn handle_segments_search(args: &SegmentSearchArgs, database: &str) {
         criteria.base_path = note_dir;
     }
 
-    let database_service = DatabaseService::new(&criteria.database_path);
+    let database_service = DatabaseService::new(&criteria.database_path).with_sources(sources);
 
     match with_relaxed_fallback(&criteria, |c| database_service.search_segments(c)) {
         Ok((results, relaxed)) => {

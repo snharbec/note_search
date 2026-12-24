@@ -18,6 +18,7 @@ pub fn handle_similar_search(
     format: &Option<String>,
     absolute_path: bool,
     database: &str,
+    sources: &[String],
 ) {
     let phrase_embedding = match embed_text(phrase) {
         Ok(v) => v,
@@ -36,7 +37,7 @@ pub fn handle_similar_search(
         String::new()
     };
 
-    let database_service = DatabaseService::new(database);
+    let database_service = DatabaseService::new(database).with_sources(sources);
     match database_service.search_similar_segments(&phrase_embedding, &tags_vec, &links_vec, limit)
     {
         Ok(results) => {

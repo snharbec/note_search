@@ -2,16 +2,22 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process;
 
-pub fn handle_clear(database: &str, yes: bool) {
+pub fn handle_clear(database: &str, sources: &[String], yes: bool) {
     let db_path = Path::new(database);
 
     crate::commands::require_db_exists(db_path, database);
 
+    let what = if sources.is_empty() {
+        "all data".to_string()
+    } else {
+        format!("the notes of source {}", sources.join(", "))
+    };
+
     // Confirm unless --yes flag is provided
     if !yes {
         print!(
-            "Are you sure you want to clear all data from '{}'? [y/N]: ",
-            database
+            "Are you sure you want to clear {} from '{}'? [y/N]: ",
+            what, database
         );
         io::stdout().flush().unwrap();
 
@@ -23,6 +29,17 @@ pub fn handle_clear(database: &str, yes: bool) {
             println!("Clear operation cancelled.");
             return;
         }
+    }
+
+    if !sources.is_empty() {
+        match clear_sources(db_path, sources) {
+            Ok(count) => println!("Cleared {} notes from database '{}'", count, database),
+            Err(e) => {
+                eprintln!("Error clearing database: {}", e);
+                process::exit(1);
+            }
+        }
+        return;
     }
 
     match clear_database(db_path) {
@@ -50,6 +67,27 @@ pub fn clear_database(db_path: &Path) -> Result<(), Box<dyn std::error::Error>> 
     conn.execute("VACUUM", [])?;
 
     Ok(())
+}
+
+/// Delete all notes of the named data sources. Returns how many.
+pub fn clear_sources(
+    db_path: &Path,
+    sources: &[String],
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let mut conn = crate::commands::open_db_with_schema(db_path)?;
+    let tx = conn.transaction()?;
+    let filenames: Vec<String> = tx
+        .prepare(&format!(
+            "SELECT filename FROM markdown_data WHERE {}",
+            crate::sources::filter_sql("filename", sources)
+        ))?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for filename in &filenames {
+        crate::markdown_parser::delete_note_rows(&tx, filename)?;
+    }
+    tx.commit()?;
+    Ok(filenames.len())
 }
 
 #[cfg(test)]

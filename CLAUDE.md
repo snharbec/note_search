@@ -89,14 +89,20 @@ Two tables, created/migrated in `markdown_parser.rs::init_database_schema`:
 
 - `markdown_data` — one row per note: `filename` (PK, path relative to the import root),
   `created`, `updated`, `title`, `todo_count`, `link_count`, `header_fields` (YAML frontmatter as
-  JSON), `links` (JSON), `body`, `tags`.
+  JSON), `links` (JSON), `body`, `tags`, `source`.
 - `todo_entries` — one row per todo checkbox item: `id`, `filename` (FK), `closed`, `priority`,
   `due`, `text`, `tags`, `links` (JSON), `line_number`, `updated`.
 
-Some columns (`markdown_data.created`/`.tags`, `todo_entries.updated`) were added later via
+Some columns (`markdown_data.created`/`.tags`/`.source`, `todo_entries.updated`) were added later via
 best-effort `ALTER TABLE` in `init_database_schema` for backward compatibility with existing
 databases — don't assume the schema is fully defined by the initial `CREATE TABLE` statements
 alone.
+
+`markdown_data.source` names the data source a note came from (`sources.rs`: `NOTE_SEARCH_DIR` is
+`notes`, others come from the config's `[Sources]`). `filename` is relative for `notes` but absolute
+for every other source, so joining it onto `NOTE_SEARCH_DIR` always gives the right file. New
+read queries must honor `--source` through `sources::filter_sql` (`QueryBuilder` does it via
+`with_sources`).
 
 Search support lives in `init_search_schema`: FTS5 tables `notes_fts`/`segments_fts` (rowid =
 `markdown_data.rowid` / `segments.id`) and `note_aliases` are kept in sync by triggers on

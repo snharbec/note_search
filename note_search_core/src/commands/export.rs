@@ -8,6 +8,7 @@ const DEFAULT_CSS: &str = include_str!("../templates/export_default.css");
 
 pub fn handle_export(
     database: &str,
+    sources: &[String],
     filename: &str,
     output: Option<&str>,
     stylesheet: Option<&str>,
@@ -15,7 +16,7 @@ pub fn handle_export(
     let db_path = Path::new(database);
     crate::commands::require_db_exists(db_path, database);
 
-    let resolved = match resolve_filename(db_path, filename) {
+    let resolved = match resolve_filename(db_path, filename, sources) {
         Ok(f) => f,
         Err(e) => {
             eprintln!("Error: {}", e);
@@ -62,12 +63,17 @@ struct Note {
     body: String,
 }
 
-fn resolve_filename(db_path: &Path, filename: &str) -> Result<String, Box<dyn std::error::Error>> {
-    let conn = Connection::open(db_path)?;
+fn resolve_filename(
+    db_path: &Path,
+    filename: &str,
+    sources: &[String],
+) -> Result<String, Box<dyn std::error::Error>> {
+    let conn = crate::commands::open_db_with_schema(db_path)?;
+    let source_filter = crate::sources::filter_sql("filename", sources);
 
     let exact: Option<String> = conn
         .query_row(
-            "SELECT filename FROM markdown_data WHERE filename = ?",
+            &format!("SELECT filename FROM markdown_data WHERE filename = ? AND {source_filter}"),
             [filename],
             |row| row.get(0),
         )
@@ -76,7 +82,9 @@ fn resolve_filename(db_path: &Path, filename: &str) -> Result<String, Box<dyn st
         return Ok(f);
     }
 
-    let mut stmt = conn.prepare("SELECT filename FROM markdown_data WHERE filename LIKE ?")?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT filename FROM markdown_data WHERE filename LIKE ? AND {source_filter}"
+    ))?;
     let pattern = format!("%/{}", filename);
     let matches: Vec<String> = stmt
         .query_map([&pattern], |row| row.get(0))?

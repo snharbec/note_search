@@ -157,7 +157,8 @@ function M.pick()
 		local first = vim.split(vim.trim(b.text), "\n", { plain = true })
 		table.insert(items, {
 			text = crumb(b) .. "  " .. (first[#first > 1 and 2 or 1] or ""),
-			file = dir .. "/" .. b.filename,
+			-- Files of other data sources come with their absolute path.
+			file = b.filename:sub(1, 1) == "/" and b.filename or dir .. "/" .. b.filename,
 			pos = { b.start_line, 0 },
 		})
 	end

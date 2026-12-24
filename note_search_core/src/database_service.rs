@@ -9,6 +9,8 @@ use std::path::Path;
 #[derive(Clone)]
 pub struct DatabaseService {
     pub database_path: String,
+    /// Names of the data sources to search; empty means all.
+    pub sources: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -131,7 +133,13 @@ impl DatabaseService {
     pub fn new(database_path: &str) -> Self {
         DatabaseService {
             database_path: database_path.to_string(),
+            sources: Vec::new(),
         }
+    }
+
+    pub fn with_sources(mut self, sources: &[String]) -> Self {
+        self.sources = sources.to_vec();
+        self
     }
 
     pub fn connect(&self) -> Result<Connection> {
@@ -147,6 +155,7 @@ impl DatabaseService {
     fn query_builder(&self) -> QueryBuilder {
         QueryBuilder::new()
             .with_tag_aliases(crate::commands::mapping::MappingConfig::load().tag_aliases)
+            .with_sources(&self.sources)
     }
 
     /// Hybrid search: segments ranked by both keyword relevance (full-text

@@ -1,14 +1,12 @@
-use std::env;
 use std::fs;
 use std::path::Path;
 use std::process;
 
-pub fn handle_linker(database: &str, subdir: &str) {
+pub fn handle_linker(database: &str, note_dir: &str, subdir: &str) {
     use rusqlite::Connection;
     use walkdir::WalkDir;
 
-    let note_dir = env::var("NOTE_SEARCH_DIR").unwrap_or_else(|_| ".".to_string());
-    let target_dir = Path::new(&note_dir).join(subdir);
+    let target_dir = Path::new(note_dir).join(subdir);
 
     if !target_dir.exists() {
         eprintln!("Error: Directory '{}' does not exist", target_dir.display());

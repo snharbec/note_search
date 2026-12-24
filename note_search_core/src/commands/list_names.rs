@@ -1,12 +1,12 @@
 use std::path::Path;
 use std::process;
 
-pub fn handle_list_names(database: &str) {
+pub fn handle_list_names(database: &str, sources: &[String]) {
     let db_path = Path::new(database);
 
     crate::commands::require_db_exists(db_path, database);
 
-    match get_note_names(db_path) {
+    match get_note_names(db_path, sources) {
         Ok(names) => {
             if names.is_empty() {
                 println!("No notes found in database.");
@@ -23,16 +23,20 @@ pub fn handle_list_names(database: &str) {
     }
 }
 
-pub fn get_note_names(db_path: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    use rusqlite::Connection;
+pub fn get_note_names(
+    db_path: &Path,
+    sources: &[String],
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     use std::collections::HashSet;
 
-    let conn = Connection::open(db_path)?;
+    let conn = crate::commands::open_db_with_schema(db_path)?;
     let mut names = HashSet::new();
 
     // Get unique filenames from markdown_data table, extract basename without path and .md extension
-    let mut stmt =
-        conn.prepare("SELECT DISTINCT filename FROM markdown_data WHERE filename IS NOT NULL")?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT DISTINCT filename FROM markdown_data WHERE filename IS NOT NULL AND {}",
+        crate::sources::filter_sql("filename", sources)
+    ))?;
 
     let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
 
@@ -86,7 +90,7 @@ mod tests {
             write_markdown_data_to_sqlite(&data, &db_path)?;
         }
 
-        let names = get_note_names(&db_path)?;
+        let names = get_note_names(&db_path, &[])?;
         assert_eq!(names.len(), 3);
         assert_eq!(names, vec!["test1", "test2", "test3"]);
 
