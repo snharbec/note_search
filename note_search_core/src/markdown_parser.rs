@@ -1,3 +1,4 @@
+use crate::sources::Source;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -965,7 +966,12 @@ pub fn process_markdown_file(
 ) -> Result<MarkdownData, Box<dyn std::error::Error>> {
     let mapping_config = crate::commands::mapping::MappingConfig::load();
     let jira_min_words = crate::commands::mapping::jira_segment_min_words();
-    process_markdown_file_with_config(file_path, input_dir, &mapping_config, jira_min_words)
+    process_markdown_file_with_config(
+        file_path,
+        &Source::notes(input_dir),
+        &mapping_config,
+        jira_min_words,
+    )
 }
 
 /// Same as [`process_markdown_file`], but takes an already-loaded mapping
@@ -974,16 +980,18 @@ pub fn process_markdown_file(
 /// here rather than paying a file read + parse per note.
 pub fn process_markdown_file_with_config(
     file_path: &Path,
-    input_dir: &Path,
+    source: &Source,
     mapping_config: &crate::commands::mapping::MappingConfig,
     jira_min_words: usize,
 ) -> Result<MarkdownData, Box<dyn std::error::Error>> {
     let content = fs::read_to_string(file_path)?;
     let relative_path = file_path
-        .strip_prefix(input_dir)?
+        .strip_prefix(&source.dir)?
         .to_str()
         .unwrap_or("")
         .to_string();
+    let filename = source.stored_filename(&relative_path);
+    let relative_path = source.display_path(&relative_path);
 
     let (frontmatter_content, markdown_body, frontmatter_line_count) =
         match extract_frontmatter(&content) {
@@ -1140,7 +1148,8 @@ pub fn process_markdown_file_with_config(
         &document_tags,
         &unique_links,
     );
-    // JIRA notes (saved under a "jira/" folder by the JIRA import) tend to
+    // JIRA notes (saved under a "jira/" folder by the JIRA import, or in a
+    // data source named "jira") tend to
     // produce many short, low-content segments (e.g. a status line or a
     // one-line comment) that just add noise to segment search - drop those
     // below a configurable word-count threshold.
@@ -1183,7 +1192,7 @@ pub fn process_markdown_file_with_config(
         .unwrap_or(updated); // Fall back to updated if all else fails
 
     Ok(MarkdownData {
-        filename: relative_path,
+        filename,
         created,
         updated,
         title,
@@ -1246,6 +1255,11 @@ pub fn init_database_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()>
     let _ = conn.execute("ALTER TABLE markdown_data ADD COLUMN created INTEGER", []);
     let _ = conn.execute("ALTER TABLE markdown_data ADD COLUMN tags TEXT", []);
     let _ = conn.execute("ALTER TABLE todo_entries ADD COLUMN updated INTEGER", []);
+    // Data source the note came from (see `sources.rs`).
+    let _ = conn.execute(
+        "ALTER TABLE markdown_data ADD COLUMN source TEXT NOT NULL DEFAULT 'notes'",
+        [],
+    );
 
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_todo_entries_filename ON todo_entries(filename)",
@@ -1265,6 +1279,11 @@ pub fn init_database_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()>
     )?;
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_markdown_data_filename ON markdown_data(filename)",
+        [],
+    )?;
+
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_markdown_data_source ON markdown_data(source, filename)",
         [],
     )?;
 
@@ -1605,6 +1624,16 @@ pub fn write_markdown_data_to_sqlite_with_conn(
     data: &MarkdownData,
     conn: &rusqlite::Connection,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    write_source_data_to_sqlite_with_conn(data, crate::sources::DEFAULT_SOURCE, conn)
+}
+
+/// Same as [`write_markdown_data_to_sqlite_with_conn`], for a note of the
+/// data source named `source`.
+pub fn write_source_data_to_sqlite_with_conn(
+    data: &MarkdownData,
+    source: &str,
+    conn: &rusqlite::Connection,
+) -> Result<(), Box<dyn std::error::Error>> {
     let header_json = serde_json::to_string(&data.header.fields)?;
     let links_json = serde_json::to_string(&data.link)?;
 
@@ -1674,8 +1703,8 @@ pub fn write_markdown_data_to_sqlite_with_conn(
 
     conn.prepare_cached(
         "INSERT OR REPLACE INTO markdown_data
-         (filename, created, updated, title, todo_count, link_count, header_fields, links, body, tags)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+         (filename, created, updated, title, todo_count, link_count, header_fields, links, body, tags, source)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
     )?
     .execute(rusqlite::params![
         data.filename,
@@ -1687,7 +1716,8 @@ pub fn write_markdown_data_to_sqlite_with_conn(
         header_json,
         links_json,
         data.body,
-        tags_json
+        tags_json,
+        source
     ])?;
     write_note_aliases(conn, &data.filename, &data.header.fields)?;
 
@@ -1847,62 +1877,70 @@ pub fn write_markdown_data_to_sqlite(
     Ok(())
 }
 
-/// Remove notes from the database that no longer exist on the filesystem
+/// Delete everything stored for the note `filename`.
+pub(crate) fn delete_note_rows(
+    conn: &rusqlite::Connection,
+    filename: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM todo_tags WHERE todo_id IN (SELECT id FROM todo_entries WHERE filename = ?1)",
+        rusqlite::params![filename],
+    )?;
+    conn.execute(
+        "DELETE FROM todo_links WHERE todo_id IN (SELECT id FROM todo_entries WHERE filename = ?1)",
+        rusqlite::params![filename],
+    )?;
+    conn.execute(
+        "DELETE FROM todo_entries WHERE filename = ?1",
+        rusqlite::params![filename],
+    )?;
+    conn.execute(
+        "DELETE FROM note_tags WHERE filename = ?1",
+        rusqlite::params![filename],
+    )?;
+    conn.execute(
+        "DELETE FROM note_links WHERE filename = ?1",
+        rusqlite::params![filename],
+    )?;
+    conn.execute(
+        "DELETE FROM segment_tags WHERE segment_id IN (SELECT id FROM segments WHERE filename = ?1)",
+        rusqlite::params![filename],
+    )?;
+    conn.execute(
+        "DELETE FROM segment_links WHERE segment_id IN (SELECT id FROM segments WHERE filename = ?1)",
+        rusqlite::params![filename],
+    )?;
+    conn.execute(
+        "DELETE FROM segment_attributes WHERE segment_id IN (SELECT id FROM segments WHERE filename = ?1)",
+        rusqlite::params![filename],
+    )?;
+    conn.execute(
+        "DELETE FROM segments WHERE filename = ?1",
+        rusqlite::params![filename],
+    )?;
+    conn.execute(
+        "DELETE FROM markdown_data WHERE filename = ?1",
+        rusqlite::params![filename],
+    )?;
+    Ok(())
+}
+
+/// Remove `source`'s notes from the database that no longer exist on the
+/// filesystem. Notes of other sources are left alone.
 pub fn remove_orphaned_notes(
-    input_dir: &Path,
+    source: &Source,
     conn: &rusqlite::Connection,
 ) -> Result<usize, Box<dyn std::error::Error>> {
-    // Get all filenames currently in the database
-    let mut stmt = conn.prepare("SELECT filename FROM markdown_data")?;
+    let mut stmt = conn.prepare("SELECT filename FROM markdown_data WHERE source = ?1")?;
     let db_filenames: Vec<String> = stmt
-        .query_map([], |row| row.get(0))?
+        .query_map([&source.name], |row| row.get(0))?
         .filter_map(Result::ok)
         .collect();
 
     let mut removed_count = 0;
     for filename in db_filenames {
-        let file_path = input_dir.join(&filename);
-        if !file_path.exists() {
-            conn.execute(
-                "DELETE FROM todo_tags WHERE todo_id IN (SELECT id FROM todo_entries WHERE filename = ?1)",
-                rusqlite::params![filename],
-            )?;
-            conn.execute(
-                "DELETE FROM todo_links WHERE todo_id IN (SELECT id FROM todo_entries WHERE filename = ?1)",
-                rusqlite::params![filename],
-            )?;
-            conn.execute(
-                "DELETE FROM todo_entries WHERE filename = ?1",
-                rusqlite::params![filename],
-            )?;
-            conn.execute(
-                "DELETE FROM note_tags WHERE filename = ?1",
-                rusqlite::params![filename],
-            )?;
-            conn.execute(
-                "DELETE FROM note_links WHERE filename = ?1",
-                rusqlite::params![filename],
-            )?;
-            conn.execute(
-                "DELETE FROM segment_tags WHERE segment_id IN (SELECT id FROM segments WHERE filename = ?1)",
-                rusqlite::params![filename],
-            )?;
-            conn.execute(
-                "DELETE FROM segment_links WHERE segment_id IN (SELECT id FROM segments WHERE filename = ?1)",
-                rusqlite::params![filename],
-            )?;
-            conn.execute(
-                "DELETE FROM segment_attributes WHERE segment_id IN (SELECT id FROM segments WHERE filename = ?1)",
-                rusqlite::params![filename],
-            )?;
-            conn.execute(
-                "DELETE FROM segments WHERE filename = ?1",
-                rusqlite::params![filename],
-            )?;
-            conn.execute(
-                "DELETE FROM markdown_data WHERE filename = ?1",
-                rusqlite::params![filename],
-            )?;
+        if !source.contains(&filename) {
+            delete_note_rows(conn, &filename)?;
             removed_count += 1;
         }
     }
@@ -1968,7 +2006,7 @@ pub fn update_files_in_db(
 
         match process_markdown_file_with_config(
             &file_path,
-            input_dir,
+            &Source::notes(input_dir),
             &mapping_config,
             jira_min_words,
         ) {
@@ -2009,7 +2047,7 @@ pub fn parse_markdown_directory_batch(
     {
         let data = process_markdown_file_with_config(
             entry.path(),
-            input_dir,
+            &Source::notes(input_dir),
             &mapping_config,
             jira_min_words,
         )?;
@@ -2020,7 +2058,7 @@ pub fn parse_markdown_directory_batch(
     tx.commit()?;
 
     // Remove notes that no longer exist on the filesystem
-    let removed = remove_orphaned_notes(input_dir, &conn)?;
+    let removed = remove_orphaned_notes(&Source::notes(input_dir), &conn)?;
     if removed > 0 {
         println!("Removed {} orphaned notes from database", removed);
     }

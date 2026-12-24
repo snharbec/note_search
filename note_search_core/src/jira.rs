@@ -185,29 +185,27 @@ pub fn fetch_single_issue(issue_key: &str) -> Result<String, Box<dyn Error>> {
     }
 }
 
-/// Save pre-fetched markdown to a file for a JIRA issue
+/// Save pre-fetched markdown to `<jira_dir>/<issue_key>.md`
 pub fn save_issue_markdown(
     issue_key: &str,
     markdown: &str,
-    output_dir: &Path,
+    jira_dir: &Path,
 ) -> Result<String, Box<dyn Error>> {
-    let jira_dir = output_dir.join("jira");
-    fs::create_dir_all(&jira_dir)?;
+    fs::create_dir_all(jira_dir)?;
 
-    let filename = format!("jira/{}.md", issue_key);
-    let filepath = output_dir.join(&filename);
+    let filepath = jira_dir.join(format!("{}.md", issue_key));
     fs::write(&filepath, markdown)?;
 
     Ok(filepath.to_string_lossy().to_string())
 }
 
 /// Import a single JIRA issue by key to a markdown file
-pub fn import_single_issue(issue_key: &str, output_dir: &Path) -> Result<String, Box<dyn Error>> {
+pub fn import_single_issue(issue_key: &str, jira_dir: &Path) -> Result<String, Box<dyn Error>> {
     let markdown = fetch_single_issue(issue_key)?;
-    save_issue_markdown(issue_key, &markdown, output_dir)
+    save_issue_markdown(issue_key, &markdown, jira_dir)
 }
 
-pub fn import_jira_issues(jql: &str, output_dir: &Path) -> Result<usize, Box<dyn Error>> {
+pub fn import_jira_issues(jql: &str, jira_dir: &Path) -> Result<usize, Box<dyn Error>> {
     let server = env::var("JIRA_SERVER").map_err(|_| "JIRA_SERVER environment variable not set")?;
     let token = api_token()?;
 
@@ -217,8 +215,7 @@ pub fn import_jira_issues(jql: &str, output_dir: &Path) -> Result<usize, Box<dyn
     let max_results = 50i64;
     let mut total_imported = 0;
 
-    let jira_dir = output_dir.join("jira");
-    fs::create_dir_all(&jira_dir)?;
+    fs::create_dir_all(jira_dir)?;
 
     loop {
         let url = format!(
@@ -247,8 +244,7 @@ pub fn import_jira_issues(jql: &str, output_dir: &Path) -> Result<usize, Box<dyn
 
         for issue in &data.issues {
             let markdown = format_issue_markdown(issue);
-            let filename = format!("jira/{}.md", issue.key);
-            let filepath = output_dir.join(&filename);
+            let filepath = jira_dir.join(format!("{}.md", issue.key));
             fs::write(&filepath, markdown)?;
             total_imported += 1;
         }

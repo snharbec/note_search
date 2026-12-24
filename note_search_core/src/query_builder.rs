@@ -123,6 +123,16 @@ impl QueryBuilder {
         self
     }
 
+    /// Only return results from the named data sources (empty = all). Every
+    /// query built here joins `markdown_data m`.
+    pub fn with_sources(mut self, sources: &[String]) -> Self {
+        if !sources.is_empty() {
+            self.conditions
+                .push(crate::sources::filter_sql("m.filename", sources));
+        }
+        self
+    }
+
     /// Push a parameter and return its `?N` placeholder.
     fn param(&mut self, p: Parameter) -> String {
         self.parameters.push(p);
@@ -1484,7 +1494,7 @@ mod tests {
         assert_eq!(results[0].filename, "a.md");
 
         // backlinks finds the same relationship from the other direction.
-        let backlinks = get_backlinks(&db_path, "b.md")?;
+        let backlinks = get_backlinks(&db_path, "b.md", &[])?;
         assert_eq!(backlinks, vec!["a.md".to_string()]);
 
         Ok(())
@@ -2086,7 +2096,7 @@ mod tests {
             found.sort();
             assert_eq!(found, vec!["m.md", "n.md"], "link {link}");
         }
-        let mut backlinks = get_backlinks(&db_path, "projects/ProjectX.md")?;
+        let mut backlinks = get_backlinks(&db_path, "projects/ProjectX.md", &[])?;
         backlinks.sort();
         assert_eq!(backlinks, vec!["m.md", "n.md"]);
         Ok(())

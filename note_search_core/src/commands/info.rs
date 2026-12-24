@@ -7,24 +7,24 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process;
 
-pub fn handle_info(database: &str, filename: &str) {
-    let db_service = DatabaseService::new(database);
+pub fn handle_info(database: &str, filename: &str, sources: &[String]) {
+    let db_service = DatabaseService::new(database).with_sources(sources);
     let db_path = Path::new(database);
 
     crate::commands::require_db_exists(db_path, database);
 
     // First try exact match
-    match get_note_info(db_path, filename) {
+    match get_note_info(db_path, filename, sources) {
         Ok(info) => print_note_info(&db_service, db_path, info),
         Err(_) => {
             // If not found, try searching for any filename that ends with /filename or equals filename
-            match search_filename_matches(db_path, filename) {
+            match search_filename_matches(db_path, filename, sources) {
                 Ok(matches) => {
                     if matches.is_empty() {
                         eprintln!("Error: Document '{}' not found", filename);
                         process::exit(1);
                     } else if matches.len() == 1 {
-                        match get_note_info(db_path, &matches[0]) {
+                        match get_note_info(db_path, &matches[0], sources) {
                             Ok(info) => print_note_info(&db_service, db_path, info),
                             Err(e) => eprintln!("Error getting note info: {}", e),
                         }
@@ -91,7 +91,7 @@ fn print_note_info(db: &DatabaseService, db_path: &Path, info: NoteInfo) {
     print_list(todos.into_iter());
 
     println!("\nBacklinks:");
-    match get_backlinks(db_path, &info.filename) {
+    match get_backlinks(db_path, &info.filename, &db.sources) {
         Ok(backlinks) => print_list(backlinks.iter().map(|b| format!("- {}", b))),
         Err(e) => eprintln!("  Error: {}", e),
     }
@@ -165,10 +165,13 @@ fn open_todos(conn: &Connection, filename: &str) -> Vec<String> {
 fn search_filename_matches(
     db_path: &Path,
     filename: &str,
+    sources: &[String],
 ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    let conn = Connection::open(db_path)?;
-    let mut stmt =
-        conn.prepare("SELECT filename FROM markdown_data WHERE filename = ? OR filename LIKE ?")?;
+    let conn = crate::commands::open_db_with_schema(db_path)?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT filename FROM markdown_data WHERE (filename = ? OR filename LIKE ?) AND {}",
+        crate::sources::filter_sql("filename", sources)
+    ))?;
     let pattern = format!("%/{}", filename);
     let rows = stmt.query_map([filename, &pattern], |row| row.get(0))?;
 
@@ -189,11 +192,16 @@ pub struct NoteInfo {
     pub tags: Option<String>,
 }
 
-fn get_note_info(db_path: &Path, filename: &str) -> Result<NoteInfo, Box<dyn std::error::Error>> {
-    let conn = Connection::open(db_path)?;
-    let mut stmt = conn.prepare(
-        "SELECT filename, title, created, updated, header_fields, links, tags FROM markdown_data WHERE filename = ?",
-    )?;
+fn get_note_info(
+    db_path: &Path,
+    filename: &str,
+    sources: &[String],
+) -> Result<NoteInfo, Box<dyn std::error::Error>> {
+    let conn = crate::commands::open_db_with_schema(db_path)?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT filename, title, created, updated, header_fields, links, tags FROM markdown_data WHERE filename = ? AND {}",
+        crate::sources::filter_sql("filename", sources)
+    ))?;
 
     let mut rows = stmt.query([filename])?;
     if let Some(row) = rows.next()? {
@@ -240,15 +248,15 @@ mod tests {
 
         write_markdown_data_to_sqlite(&data, &db_path)?;
 
-        let matches = search_filename_matches(&db_path, "test.md")?;
+        let matches = search_filename_matches(&db_path, "test.md", &[])?;
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0], "projects/test.md");
 
-        let matches_exact = search_filename_matches(&db_path, "projects/test.md")?;
+        let matches_exact = search_filename_matches(&db_path, "projects/test.md", &[])?;
         assert_eq!(matches_exact.len(), 1);
         assert_eq!(matches_exact[0], "projects/test.md");
 
-        let matches_none = search_filename_matches(&db_path, "nonexistent.md")?;
+        let matches_none = search_filename_matches(&db_path, "nonexistent.md", &[])?;
         assert!(matches_none.is_empty());
 
         Ok(())

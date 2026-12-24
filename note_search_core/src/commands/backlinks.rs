@@ -1,13 +1,19 @@
 use std::path::Path;
 use std::process;
 
-pub fn handle_backlinks(database: &str, filename: &str, markdown: bool, blocks: bool) {
+pub fn handle_backlinks(
+    database: &str,
+    sources: &[String],
+    filename: &str,
+    markdown: bool,
+    blocks: bool,
+) {
     let db_path = Path::new(database);
 
     crate::commands::require_db_exists(db_path, database);
 
     if blocks {
-        match get_backlink_blocks(db_path, filename) {
+        match get_backlink_blocks(db_path, filename, sources) {
             Ok(blocks) => println!(
                 "{}",
                 serde_json::to_string(&blocks).expect("backlink blocks serialize")
@@ -20,7 +26,7 @@ pub fn handle_backlinks(database: &str, filename: &str, markdown: bool, blocks: 
         return;
     }
 
-    match get_backlinks(db_path, filename) {
+    match get_backlinks(db_path, filename, sources) {
         Ok(backlinks) => {
             for doc in backlinks {
                 if markdown {
@@ -119,9 +125,12 @@ impl LinkMatcher {
     }
 }
 
+/// Notes linking to `target_filename`, newest first, limited to the named
+/// data sources (empty = all). The target may be in any source.
 pub fn get_backlinks(
     db_path: &Path,
     target_filename: &str,
+    sources: &[String],
 ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     use std::collections::HashSet;
 
@@ -133,7 +142,10 @@ pub fn get_backlinks(
     // todo lines, since todos are just regular body text), so a single scan
     // over it covers what previously required separately scanning
     // markdown_data.links and todo_entries.links.
-    let mut stmt = conn.prepare("SELECT filename, link FROM note_links")?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT filename, link FROM note_links WHERE {}",
+        crate::sources::filter_sql("filename", sources)
+    ))?;
     let rows = stmt.query_map([], |row| {
         let filename: String = row.get(0)?;
         let link: String = row.get(1)?;
@@ -196,10 +208,11 @@ pub struct BacklinkBlock {
 pub fn get_backlink_blocks(
     db_path: &Path,
     target_filename: &str,
+    sources: &[String],
 ) -> Result<Vec<BacklinkBlock>, Box<dyn std::error::Error>> {
     use crate::markdown_parser::{convert_dates_to_wiki_links, extract_links};
 
-    let files = get_backlinks(db_path, target_filename)?;
+    let files = get_backlinks(db_path, target_filename, sources)?;
     let conn = crate::commands::open_db_with_schema(db_path)?;
     let matcher = LinkMatcher::new(&conn, target_filename)?;
     let mut stmt = conn.prepare(
@@ -307,7 +320,7 @@ mod tests {
         write_markdown_data_to_sqlite(&doc2, &db_path)?;
         write_markdown_data_to_sqlite(&target, &db_path)?;
 
-        let backlinks = get_backlinks(&db_path, "target.md")?;
+        let backlinks = get_backlinks(&db_path, "target.md", &[])?;
         assert_eq!(backlinks.len(), 1);
         assert_eq!(backlinks[0], "doc1.md");
 
@@ -333,7 +346,7 @@ mod tests {
         crate::markdown_parser::parse_markdown_directory(&notes, &db_path)?;
 
         // Works for a target note that doesn't exist yet.
-        let blocks = get_backlink_blocks(&db_path, "target.md")?;
+        let blocks = get_backlink_blocks(&db_path, "target.md", &[])?;
         let meeting: Vec<_> = blocks
             .iter()
             .filter(|b| b.filename == "meeting.md")

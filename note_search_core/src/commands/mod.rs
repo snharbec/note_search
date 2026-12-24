@@ -19,6 +19,7 @@ pub mod reconvert;
 pub mod search;
 pub mod segments;
 pub mod similar;
+pub mod sources;
 
 /// Exits the process with an error message if `db_path` doesn't exist.
 /// Shared by command handlers that need a database to already be present

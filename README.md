@@ -40,8 +40,9 @@ note_search [OPTIONS] [COMMAND]
 - `orphans`: List notes that no other note links to (by filename or alias) - they can only be found by searching for words they contain
   - `--untagged`: Only notes that also have no tags
   - `--absolute-path`: Output absolute paths instead of relative paths
-- `import`: Import markdown files into the database
-  - `-i, --input <PATH>`: Input directory containing markdown files (optional if `NOTE_SEARCH_DIR` is set)
+- `sources`: List the data sources: name, directory and number of indexed notes (see [Data Sources](#data-sources))
+- `import`: Import the markdown files of all data sources into the database
+  - `-i, --input <PATH>`: Import only this directory instead of the configured data sources
   - `-o, --output <PATH>`: Output database path (optional, defaults to -d value)
   - `--watch`: Watch mode for continuous monitoring
   - `--interval <SECONDS>`: Watch interval in seconds (default: 60)
@@ -104,6 +105,8 @@ note_search [OPTIONS] [COMMAND]
   - `<SHELL>`: One of `bash`, `zsh`, `fish`, `elvish`, `powershell`
   - Use with: `eval "$(note_search completions zsh)"`
 - `help`: Show help for a subcommand
+
+All commands accept `-d, --database <PATH>` and `--source <NAME,...>` (see [Data Sources](#data-sources)).
 
 #### Todo Search Options
 
@@ -735,8 +738,8 @@ Node interactions:
 You can set default values using environment variables:
 
 - `NOTE_SEARCH_DATABASE`: Default database path (overridden by `-d` flag)
-- `NOTE_SEARCH_DIR`: Default input directory for import (overridden by `--input` flag)
-- `NOTE_SEARCH_CONFIG`: Path to the mapping configuration file (overrides the default `~/.config/note_search/config` path)
+- `NOTE_SEARCH_DIR`: Your notes directory, the data source `notes`; new notes are written here by default
+- `NOTE_SEARCH_CONFIG`: Path to the configuration file (data sources, attribute mapping, tag aliases) (overrides the default `~/.config/note_search/config` path)
 - `JIRA_SERVER`: URL of the JIRA server (e.g., `https://company.atlassian.net`)
 - `JIRA_API_TOKEN`: API token for JIRA authentication (preferred)
 - `JIRA_KEY`: Legacy API token for JIRA authentication; used as a fallback when `JIRA_API_TOKEN` is not set
@@ -778,6 +781,35 @@ note_search jira
 # CLI flags still override environment variables
 note_search -d /other/db.sqlite --open  # Uses /other/db.sqlite instead of default
 ```
+
+### Data Sources
+
+A data source is a directory whose markdown files are indexed. `NOTE_SEARCH_DIR` is the built-in source `notes`. Add more in the `[Sources]` section of `~/.config/note_search/config`, one `name=directory` per line:
+
+```ini
+[Sources]
+jira=~/Documents/jira
+```
+
+`import` (also with `--watch`, and `web --watch`) indexes all sources into the one database, and searches cover all of them. `--source` limits any command to some of them:
+
+```bash
+note_search sources                                  # list name, directory, note count
+note_search notes --text alarm                       # all sources
+note_search notes --text alarm --source jira         # only jira
+note_search todos --open --source notes,jira
+note_search import --source jira                     # re-import only jira
+note_search web --source notes                       # serve only notes
+note_search clear --source jira                      # remove jira from the database
+```
+
+- Commands that write notes (`convert`, `jira`, `jira-issue`, `browser-history`, `create-note`, `linker`) use `NOTE_SEARCH_DIR` unless `--source` names one other source; an explicit output directory wins. `jira --source jira` saves issues directly in that directory, not in a `jira/` folder below it.
+- `backlinks`, `orphans` and `agenda` limit the notes and todos they list; links and projects are still resolved across all sources.
+- Results from `notes` show paths relative to `NOTE_SEARCH_DIR`; results from other sources always show absolute paths, so equal file names don't clash.
+- Names may contain letters, digits, `-` and `_`. Directories must be absolute or start with `~/`, and must not lie inside one another.
+- In a source named `jira`, very short sections are left out of the segment index, as for a `jira/` folder in your notes.
+- After removing a source from the config, its notes stay in the database until you run `clear --source <name>`. If a source's directory is missing (e.g. an unmounted disk), import reports an error and keeps its notes.
+- `import --watch` reads the config once at start; restart it after changing `[Sources]`.
 
 ### Attribute Mapping Configuration
 

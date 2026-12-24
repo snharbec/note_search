@@ -9,6 +9,7 @@ pub mod pdf_vision;
 pub mod query_builder;
 pub mod query_parser;
 pub mod search_criteria;
+pub mod sources;
 pub mod web;
 
 // Re-export commonly used types

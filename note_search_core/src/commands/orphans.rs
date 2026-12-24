@@ -4,12 +4,12 @@ use std::process;
 
 /// List notes that no other note links to (by filename or frontmatter
 /// alias) - they can only be found by searching for words they contain.
-pub fn handle_orphans(database: &str, untagged: bool, absolute_path: bool) {
+pub fn handle_orphans(database: &str, sources: &[String], untagged: bool, absolute_path: bool) {
     let db_path = Path::new(database);
     crate::commands::require_db_exists(db_path, database);
 
     let result = crate::commands::open_db_with_schema(db_path)
-        .and_then(|conn| find_orphans(&conn, untagged).map_err(Into::into));
+        .and_then(|conn| find_orphans(&conn, sources, untagged).map_err(Into::into));
     match result {
         Ok(orphans) => {
             let base = std::env::var("NOTE_SEARCH_DIR").unwrap_or_else(|_| ".".to_string());
@@ -38,8 +38,13 @@ fn normalize(name: &str) -> String {
 }
 
 /// Notes without incoming links from other notes, sorted by filename. With
-/// `untagged`, only those that also have no tags.
-pub fn find_orphans(conn: &rusqlite::Connection, untagged: bool) -> rusqlite::Result<Vec<String>> {
+/// `untagged`, only those that also have no tags. `sources` limits which
+/// notes are listed; links to them count from every source.
+pub fn find_orphans(
+    conn: &rusqlite::Connection,
+    sources: &[String],
+    untagged: bool,
+) -> rusqlite::Result<Vec<String>> {
     // link name -> notes that link to it
     let mut linkers: HashMap<String, HashSet<String>> = HashMap::new();
     let mut stmt = conn.prepare("SELECT filename, link FROM note_links")?;
@@ -64,7 +69,10 @@ pub fn find_orphans(conn: &rusqlite::Connection, untagged: bool) -> rusqlite::Re
         .collect::<rusqlite::Result<_>>()?;
 
     let filenames: Vec<String> = conn
-        .prepare("SELECT filename FROM markdown_data ORDER BY filename")?
+        .prepare(&format!(
+            "SELECT filename FROM markdown_data WHERE {} ORDER BY filename",
+            crate::sources::filter_sql("filename", sources)
+        ))?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
 
@@ -122,11 +130,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            find_orphans(&conn, false).unwrap(),
+            find_orphans(&conn, &[], false).unwrap(),
             vec!["a.md", "lonely.md", "self.md", "tagged.md"]
         );
         assert_eq!(
-            find_orphans(&conn, true).unwrap(),
+            find_orphans(&conn, &[], true).unwrap(),
             vec!["a.md", "lonely.md", "self.md"]
         );
     }

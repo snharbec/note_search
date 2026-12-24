@@ -1,6 +1,7 @@
 use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::Shell;
 use note_search::commands::args::{CommonSearchArgs, SegmentSearchArgs, TodoSearchArgs};
+use note_search::sources::{self, Source};
 use std::env;
 use std::path::Path;
 use std::process;
@@ -21,6 +22,18 @@ struct Cli {
         global = true
     )]
     database: String,
+
+    /// Use only these data sources (comma-separated names, see `sources`).
+    ///
+    /// Searches cover all sources by default. For commands that write notes,
+    /// this is the source to write to (default: NOTE_SEARCH_DIR).
+    #[arg(
+        long = "source",
+        value_name = "NAME,...",
+        value_delimiter = ',',
+        global = true
+    )]
+    sources: Vec<String>,
 }
 
 #[derive(Subcommand)]
@@ -102,9 +115,12 @@ enum Commands {
         absolute_path: bool,
     },
 
-    /// Import markdown files into the database
+    /// List the data sources: name, directory and number of indexed notes
+    Sources,
+
+    /// Import the markdown files of all data sources into the database
     Import {
-        /// Input directory containing markdown files (overrides NOTE_SEARCH_DIR env var)
+        /// Import only this directory instead of the configured data sources
         #[arg(short, long)]
         input: Option<String>,
 
@@ -367,6 +383,43 @@ enum Commands {
     },
 }
 
+fn fail(message: &str) -> ! {
+    eprintln!("Error: {}", message);
+    process::exit(1);
+}
+
+/// The sources named in `selected`, or all of them when it is empty.
+fn pick(sources: &[Source], selected: &[String]) -> Vec<Source> {
+    sources
+        .iter()
+        .filter(|s| selected.is_empty() || selected.contains(&s.name))
+        .cloned()
+        .collect()
+}
+
+/// Whether `--source` sends new notes somewhere other than NOTE_SEARCH_DIR.
+fn writes_to_extra_source(selected: &[String]) -> bool {
+    selected.iter().any(|name| name != sources::DEFAULT_SOURCE)
+}
+
+/// Directory a command works in: the one given explicitly, else that of the
+/// `--source`, else NOTE_SEARCH_DIR.
+fn write_dir(explicit: Option<&String>, sources: &[Source], selected: &[String]) -> String {
+    if let Some(dir) = explicit {
+        return dir.clone();
+    }
+    match selected {
+        [] => env::var("NOTE_SEARCH_DIR").unwrap_or_else(|_| {
+            fail(
+                "No directory specified.\n\
+                 Pass one as an option, use --source <NAME> or set NOTE_SEARCH_DIR environment variable.",
+            )
+        }),
+        [_] => pick(sources, selected)[0].dir.to_string_lossy().to_string(),
+        _ => fail("This command writes notes, so --source takes a single name."),
+    }
+}
+
 fn main() {
     let cli = Cli::parse();
 
@@ -376,15 +429,36 @@ fn main() {
         env::var("NOTE_SEARCH_DATABASE").unwrap_or_else(|_| cli.database.clone())
     };
 
+    // `clear` may name a source that is no longer configured, and completions
+    // must work whatever the config looks like.
+    let sources = match sources::configured() {
+        Ok(sources) => sources,
+        Err(_) if matches!(cli.command, Commands::Completions { .. }) => Vec::new(),
+        Err(e) => fail(&e),
+    };
+    let selected: &[String] = &cli.sources;
+    if !matches!(cli.command, Commands::Clear { .. }) {
+        for name in selected {
+            if !sources.iter().any(|s| s.name == *name) {
+                let known: Vec<&str> = sources.iter().map(|s| s.name.as_str()).collect();
+                fail(&format!(
+                    "Unknown data source '{}'. Known sources: {}",
+                    name,
+                    known.join(", ")
+                ));
+            }
+        }
+    }
+
     match &cli.command {
         Commands::Todos(args) => {
-            note_search::commands::search::handle_todos_search(args, &database);
+            note_search::commands::search::handle_todos_search(args, &database, selected);
         }
         Commands::Notes(args) => {
-            note_search::commands::search::handle_notes_search(args, &database);
+            note_search::commands::search::handle_notes_search(args, &database, selected);
         }
         Commands::Segments(args) => {
-            note_search::commands::segments::handle_segments_search(args, &database);
+            note_search::commands::segments::handle_segments_search(args, &database, selected);
         }
         Commands::Similar {
             phrase,
@@ -402,6 +476,7 @@ fn main() {
                 format,
                 *absolute_path,
                 &database,
+                selected,
             );
         }
         Commands::Search {
@@ -420,13 +495,22 @@ fn main() {
                 format,
                 *absolute_path,
                 &database,
+                selected,
             );
         }
         Commands::Orphans {
             untagged,
             absolute_path,
         } => {
-            note_search::commands::orphans::handle_orphans(&database, *untagged, *absolute_path);
+            note_search::commands::orphans::handle_orphans(
+                &database,
+                selected,
+                *untagged,
+                *absolute_path,
+            );
+        }
+        Commands::Sources => {
+            note_search::commands::sources::handle_sources(&database, &pick(&sources, selected));
         }
         Commands::Import {
             input,
@@ -437,22 +521,22 @@ fn main() {
             browser_history_interval,
             progress,
         } => {
-            let input_dir = match input {
-                Some(dir) => dir.clone(),
-                None => match env::var("NOTE_SEARCH_DIR") {
-                    Ok(dir) => dir,
-                    Err(_) => {
-                        eprintln!("Error: No input directory specified.");
-                        eprintln!("Use --input <DIR> or set NOTE_SEARCH_DIR environment variable.");
-                        process::exit(1);
-                    }
-                },
+            let import = match input {
+                Some(_) if !selected.is_empty() => fail("Use either --input or --source, not both."),
+                Some(dir) => vec![sources::for_input(dir, &sources)],
+                None => pick(&sources, selected),
             };
+            if import.is_empty() {
+                fail(
+                    "No input directory specified.\n\
+                     Use --input <DIR>, set NOTE_SEARCH_DIR or add a [Sources] entry to the config file.",
+                );
+            }
 
             if *watch {
                 note_search::commands::import::handle_watch_import(
                     &database,
-                    &input_dir,
+                    &import,
                     output.as_deref(),
                     *interval,
                     *browser_history,
@@ -462,7 +546,7 @@ fn main() {
             } else {
                 note_search::commands::import::handle_import(
                     &database,
-                    &input_dir,
+                    &import,
                     output.as_deref(),
                     *browser_history,
                     *progress,
@@ -471,13 +555,13 @@ fn main() {
             }
         }
         Commands::Clear { yes } => {
-            note_search::commands::clear::handle_clear(&database, *yes);
+            note_search::commands::clear::handle_clear(&database, selected, *yes);
         }
         Commands::Values { field } => {
-            note_search::commands::metadata::handle_values(&database, field);
+            note_search::commands::metadata::handle_values(&database, field, selected);
         }
         Commands::Attributes => {
-            note_search::commands::metadata::handle_attributes(&database);
+            note_search::commands::metadata::handle_attributes(&database, selected);
         }
         Commands::Backlinks {
             filename,
@@ -485,14 +569,14 @@ fn main() {
             blocks,
         } => {
             note_search::commands::backlinks::handle_backlinks(
-                &database, filename, *markdown, *blocks,
+                &database, selected, filename, *markdown, *blocks,
             );
         }
         Commands::ListNames => {
-            note_search::commands::list_names::handle_list_names(&database);
+            note_search::commands::list_names::handle_list_names(&database, selected);
         }
         Commands::Info { filename } => {
-            note_search::commands::info::handle_info(&database, filename);
+            note_search::commands::info::handle_info(&database, filename, selected);
         }
         Commands::Export {
             filename,
@@ -501,6 +585,7 @@ fn main() {
         } => {
             note_search::commands::export::handle_export(
                 &database,
+                selected,
                 filename,
                 output.as_deref(),
                 stylesheet.as_deref(),
@@ -536,6 +621,7 @@ fn main() {
             let sort = common.sort.as_deref().unwrap_or("due");
             note_search::commands::agenda::handle_agenda(
                 &database,
+                selected,
                 sort,
                 common,
                 priority.as_ref(),
@@ -550,75 +636,57 @@ fn main() {
             );
         }
         Commands::Convert { source, output, vision } => {
-            let output_dir = match output {
-                Some(dir) => dir.clone(),
-                None => match env::var("NOTE_SEARCH_DIR") {
-                    Ok(dir) => dir,
-                    Err(_) => {
-                        eprintln!("Error: No output directory specified.");
-                        eprintln!(
-                            "Use --output <DIR> or set NOTE_SEARCH_DIR environment variable."
-                        );
-                        process::exit(1);
-                    }
-                },
-            };
+            let output_dir = write_dir(output.as_ref(), &sources, selected);
 
             note_search::commands::convert::handle_convert(source, &output_dir, *vision);
         }
         Commands::Reconvert { input, vision } => {
-            let input_dir = match input {
-                Some(dir) => dir.clone(),
-                None => match env::var("NOTE_SEARCH_DIR") {
-                    Ok(dir) => dir,
-                    Err(_) => {
-                        eprintln!("Error: No input directory specified.");
-                        eprintln!("Use --input <DIR> or set NOTE_SEARCH_DIR environment variable.");
-                        process::exit(1);
-                    }
-                },
+            let dirs = match input {
+                None if !selected.is_empty() => pick(&sources, selected)
+                    .into_iter()
+                    .map(|s| s.dir.to_string_lossy().to_string())
+                    .collect(),
+                _ => vec![write_dir(input.as_ref(), &sources, selected)],
             };
-
-            note_search::commands::reconvert::handle_reconvert(&input_dir, *vision);
+            for dir in dirs {
+                note_search::commands::reconvert::handle_reconvert(&dir, *vision);
+            }
         }
         Commands::Linker { subdir } => {
-            note_search::commands::linker::handle_linker(&database, subdir);
+            let note_dir = if selected.is_empty() {
+                env::var("NOTE_SEARCH_DIR").unwrap_or_else(|_| ".".to_string())
+            } else {
+                write_dir(None, &sources, selected)
+            };
+            note_search::commands::linker::handle_linker(&database, &note_dir, subdir);
         }
         Commands::Jira { jql, output } => {
-            let output_dir = match output {
-                Some(dir) => dir.clone(),
-                None => match env::var("NOTE_SEARCH_DIR") {
-                    Ok(dir) => dir,
-                    Err(_) => {
-                        eprintln!("Error: No output directory specified.");
-                        eprintln!(
-                            "Use --output <DIR> or set NOTE_SEARCH_DIR environment variable."
-                        );
-                        process::exit(1);
-                    }
-                },
-            };
+            let output_dir = write_dir(output.as_ref(), &sources, selected);
 
             let jql_query = jql.as_deref().unwrap_or("assignee = currentUser()");
-            note_search::commands::jira::handle_jira_import(jql_query, &output_dir);
+            note_search::commands::jira::handle_jira_import(
+                jql_query,
+                &output_dir,
+                output.is_none() && writes_to_extra_source(selected),
+            );
         }
         Commands::JiraIssue {
             issue_key,
             output,
             print,
         } => {
-            let output_dir = if *print {
+            let output_dir = if !selected.is_empty() {
+                Some(write_dir(output.as_ref(), &sources, selected))
+            } else if *print {
                 env::var("NOTE_SEARCH_DIR").ok()
             } else {
-                match output {
-                    Some(dir) => Some(dir.clone()),
-                    None => env::var("NOTE_SEARCH_DIR").ok(),
-                }
+                output.clone().or_else(|| env::var("NOTE_SEARCH_DIR").ok())
             };
 
             note_search::commands::jira::handle_jira_single_issue(
                 issue_key,
                 output_dir.as_deref(),
+                output.is_none() && writes_to_extra_source(selected),
                 *print,
             );
         }
@@ -628,16 +696,28 @@ fn main() {
             note_dir,
             use_timestamp,
         } => {
+            let source_dir = (note_dir.is_none() && !selected.is_empty())
+                .then(|| write_dir(None, &sources, selected));
             note_search::commands::browser_history::handle_browser_history(
                 date.as_ref(),
                 *days,
-                note_dir.as_ref(),
+                note_dir.as_ref().or(source_dir.as_ref()),
                 *use_timestamp,
             );
         }
         Commands::Web { port, watch } => {
             let rt = tokio::runtime::Runtime::new().unwrap();
-            rt.block_on(note_search::web::start_server(*port, database, *watch));
+            let mut import = pick(&sources, selected);
+            if import.is_empty() {
+                import.push(Source::notes("."));
+            }
+            rt.block_on(note_search::web::start_server(
+                *port,
+                database,
+                selected.to_vec(),
+                *watch,
+                import,
+            ));
         }
         Commands::CreateNote {
             note_type,
@@ -645,14 +725,7 @@ fn main() {
             timestamp,
             todo,
         } => {
-            let note_dir = match env::var("NOTE_SEARCH_DIR") {
-                Ok(dir) => dir,
-                Err(_) => {
-                    eprintln!("Error: No input directory specified.");
-                    eprintln!("Use --input <DIR> or set NOTE_SEARCH_DIR environment variable.");
-                    process::exit(1);
-                }
-            };
+            let note_dir = write_dir(None, &sources, selected);
             let note_path = Path::new(&note_dir);
             match note_search::commands::create_note::create_note(
                 note_type, text, note_path, *timestamp, *todo,

@@ -47,6 +47,7 @@ fn format_todo_line(
 /// Shows all open todos with due date <= specified date, grouped by project
 fn generate_due_date_agenda(
     conn: &rusqlite::Connection,
+    sources: &[String],
     note_dir: &str,
     common: &CommonSearchArgs,
     priority: Option<&String>,
@@ -92,7 +93,7 @@ fn generate_due_date_agenda(
     }
 
     // Build the WHERE clause for todos
-    let mut where_clauses: Vec<String> = Vec::new();
+    let mut where_clauses: Vec<String> = vec![crate::sources::filter_sql("te.filename", sources)];
     let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
     // Handle open/closed filters (default: open only)
@@ -307,6 +308,7 @@ fn generate_due_date_agenda(
 
 pub fn handle_agenda(
     database: &str,
+    sources: &[String],
     sort: &str,
     common: &CommonSearchArgs,
     priority: Option<&String>,
@@ -325,6 +327,7 @@ pub fn handle_agenda(
 
     match generate_agenda(
         db_path,
+        sources,
         sort,
         common,
         priority,
@@ -351,8 +354,11 @@ pub fn handle_agenda(
     }
 }
 
+/// `sources` limits whose todos are listed (empty = all); the projects they
+/// are grouped by may come from any data source.
 pub fn generate_agenda(
     db_path: &Path,
+    sources: &[String],
     _sort: &str,
     common: &CommonSearchArgs,
     priority: Option<&String>,
@@ -378,6 +384,7 @@ pub fn generate_agenda(
     if note.is_none() && due_date.is_some() {
         return generate_due_date_agenda(
             &conn,
+            sources,
             &note_dir,
             common,
             priority,
@@ -580,7 +587,8 @@ pub fn generate_agenda(
         }
 
         // Build the WHERE clause based on filters
-        let mut where_clauses: Vec<String> = Vec::new();
+        let mut where_clauses: Vec<String> =
+            vec![crate::sources::filter_sql("te.filename", sources)];
         let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
         // Linking-file params are pushed first since `te.filename IN (...)`

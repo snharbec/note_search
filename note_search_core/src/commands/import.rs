@@ -5,52 +5,53 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::commands::browser_history;
 use crate::markdown_parser;
+use crate::sources::Source;
 
 pub fn handle_import(
     default_db: &str,
-    input: &str,
+    sources: &[Source],
     output: Option<&str>,
     browser_history: bool,
     progress: bool,
 ) {
     let db_path = output.unwrap_or(default_db);
-    let input_path = Path::new(input);
-
-    if !input_path.exists() {
-        eprintln!("Error: Input directory '{}' does not exist", input);
-        process::exit(1);
-    }
-
-    if !input_path.is_dir() {
-        eprintln!("Error: Input path '{}' is not a directory", input);
-        process::exit(1);
-    }
-
-    println!(
-        "Importing markdown files from '{}' to database '{}'...",
-        input, db_path
-    );
+    require_any_source_dir(sources);
 
     // Track file modification times to detect changes
     let mut file_mtimes: std::collections::HashMap<std::path::PathBuf, SystemTime> =
         std::collections::HashMap::new();
 
-    match do_import_with_tracking(input_path, Path::new(db_path), &mut file_mtimes, progress) {
-        Ok(count) => {
-            println!(
-                "Successfully imported {} markdown files to database '{}'",
-                count, db_path
-            );
+    // A source that fails doesn't keep the others from being imported.
+    let mut failed = false;
+    for source in sources {
+        println!(
+            "Importing markdown files from '{}' to database '{}'...",
+            source.dir.display(),
+            db_path
+        );
+        match do_import_with_tracking(source, Path::new(db_path), &mut file_mtimes, progress) {
+            Ok(count) => {
+                println!(
+                    "Successfully imported {} markdown files to database '{}'",
+                    count, db_path
+                );
+            }
+            Err(e) => {
+                eprintln!(
+                    "Error importing markdown files from source '{}': {}",
+                    source.name, e
+                );
+                failed = true;
+            }
         }
-        Err(e) => {
-            eprintln!("Error importing markdown files: {}", e);
-            process::exit(1);
-        }
+    }
+    if failed {
+        process::exit(1);
     }
 
     if browser_history {
         println!("\nCreating browser history note...");
-        let note_dir = std::env::var("NOTE_SEARCH_DIR").unwrap_or_else(|_| input.to_string());
+        let note_dir = std::env::var("NOTE_SEARCH_DIR").unwrap_or_else(|_| sources[0].dir.to_string_lossy().to_string());
         if let Err(e) = browser_history::do_browser_history(None, 1, Some(&note_dir), true) {
             eprintln!("Warning: Browser history failed: {}", e);
         }
@@ -59,34 +60,27 @@ pub fn handle_import(
 
 pub fn handle_watch_import(
     default_db: &str,
-    input: &str,
+    sources: &[Source],
     output: Option<&str>,
     interval: u64,
     browser_history: bool,
     browser_history_interval: u64,
 ) {
     let db_path = output.unwrap_or(default_db);
-    let input_path = Path::new(input);
-
-    if !input_path.exists() {
-        eprintln!("Error: Input directory '{}' does not exist", input);
-        process::exit(1);
-    }
-
-    if !input_path.is_dir() {
-        eprintln!("Error: Input path '{}' is not a directory", input);
-        process::exit(1);
-    }
+    require_any_source_dir(sources);
 
     let interval_duration = Duration::from_secs(interval);
     let mut file_mtimes: std::collections::HashMap<std::path::PathBuf, SystemTime> =
         std::collections::HashMap::new();
     let mut last_browser_history = Instant::now();
 
-    println!(
-        "Starting watch mode for directory '{}' (checking every {} seconds)",
-        input, interval
-    );
+    for source in sources {
+        println!(
+            "Starting watch mode for directory '{}' (checking every {} seconds)",
+            source.dir.display(),
+            interval
+        );
+    }
     if browser_history {
         println!(
             "Browser history will be created every {} seconds",
@@ -98,7 +92,7 @@ pub fn handle_watch_import(
     // Do initial browser history if requested
     if browser_history {
         println!("\nCreating initial browser history note...");
-        let note_dir = std::env::var("NOTE_SEARCH_DIR").unwrap_or_else(|_| input.to_string());
+        let note_dir = std::env::var("NOTE_SEARCH_DIR").unwrap_or_else(|_| sources[0].dir.to_string_lossy().to_string());
         if let Err(e) = browser_history::do_browser_history(None, 1, Some(&note_dir), true) {
             eprintln!("Warning: Browser history failed: {}", e);
         }
@@ -106,14 +100,19 @@ pub fn handle_watch_import(
     }
 
     // Do initial import - imports all files and replaces existing content
-    match do_import_with_tracking(input_path, Path::new(db_path), &mut file_mtimes, false) {
-        Ok(count) => {
-            if count > 0 {
-                println!("Initial import: {} files imported/updated", count);
+    for source in sources {
+        match do_import_with_tracking(source, Path::new(db_path), &mut file_mtimes, false) {
+            Ok(count) => {
+                if count > 0 {
+                    println!(
+                        "Initial import of '{}': {} files imported/updated",
+                        source.name, count
+                    );
+                }
             }
-        }
-        Err(e) => {
-            eprintln!("Error during initial import: {}", e);
+            Err(e) => {
+                eprintln!("Error during initial import of '{}': {}", source.name, e);
+            }
         }
     }
 
@@ -122,24 +121,27 @@ pub fn handle_watch_import(
     loop {
         std::thread::sleep(interval_duration);
 
-        match do_import_with_tracking(input_path, Path::new(db_path), &mut file_mtimes, false) {
-            Ok(count) => {
-                if count > 0 {
-                    println!(
-                        "Watch update: {} files imported/updated at {}",
-                        count,
-                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
-                    );
+        for source in sources {
+            match do_import_with_tracking(source, Path::new(db_path), &mut file_mtimes, false) {
+                Ok(count) => {
+                    if count > 0 {
+                        println!(
+                            "Watch update of '{}': {} files imported/updated at {}",
+                            source.name,
+                            count,
+                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                        );
+                    }
                 }
-            }
-            Err(e) => {
-                eprintln!("Error during watch import: {}", e);
+                Err(e) => {
+                    eprintln!("Error during watch import of '{}': {}", source.name, e);
+                }
             }
         }
 
         if browser_history && last_browser_history.elapsed() >= browser_history_duration {
             println!("\nCreating browser history note...");
-            let note_dir = std::env::var("NOTE_SEARCH_DIR").unwrap_or_else(|_| input.to_string());
+            let note_dir = std::env::var("NOTE_SEARCH_DIR").unwrap_or_else(|_| sources[0].dir.to_string_lossy().to_string());
             if let Err(e) = browser_history::do_browser_history(None, 1, Some(&note_dir), true) {
                 eprintln!("Warning: Browser history failed: {}", e);
             }
@@ -148,28 +150,47 @@ pub fn handle_watch_import(
     }
 }
 
-/// Imports markdown files and tracks modification times
+/// Exit unless at least one of `sources` can be imported. Missing ones are
+/// reported per source by `do_import_with_tracking`.
+fn require_any_source_dir(sources: &[Source]) {
+    if !sources.iter().any(|s| s.dir.is_dir()) {
+        for source in sources {
+            eprintln!(
+                "Error: Input path '{}' is not an existing directory",
+                source.dir.display()
+            );
+        }
+        process::exit(1);
+    }
+}
+
+/// Imports a source's markdown files and tracks modification times
 /// Returns count of files that were newly imported or modified
 pub fn do_import_with_tracking(
-    input_dir: &Path,
+    source: &Source,
     db_path: &Path,
     file_mtimes: &mut std::collections::HashMap<std::path::PathBuf, SystemTime>,
     progress: bool,
 ) -> Result<usize, Box<dyn std::error::Error>> {
+    // Otherwise an unmounted directory would look like all its notes were deleted.
+    if !source.dir.is_dir() {
+        return Err(format!("'{}' is not an existing directory", source.dir.display()).into());
+    }
+
     let mut conn = crate::commands::open_db_with_schema(db_path)?;
 
     // Before the "nothing changed" early return, so deleting a note alone
     // is noticed. Forget deleted files too: one restored with its old mtime
     // must be imported again.
     file_mtimes.retain(|path, _| path.exists());
-    let removed = markdown_parser::remove_orphaned_notes(input_dir, &conn)?;
+    let removed = markdown_parser::remove_orphaned_notes(source, &conn)?;
     if removed > 0 {
         println!("Removed {} deleted notes from database", removed);
     }
 
     let mut files_to_import: Vec<(std::path::PathBuf, SystemTime)> = Vec::new();
 
-    for entry in walkdir::WalkDir::new(input_dir)
+    for entry in walkdir::WalkDir::new(&source.dir)
         .into_iter()
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file() && e.path().extension().is_some_and(|ext| ext == "md"))
@@ -211,11 +232,11 @@ pub fn do_import_with_tracking(
     for (path, current_mtime) in files_to_import {
         let data = markdown_parser::process_markdown_file_with_config(
             &path,
-            input_dir,
+            source,
             &mapping_config,
             jira_min_words,
         )?;
-        markdown_parser::write_markdown_data_to_sqlite_with_conn(&data, &tx)?;
+        markdown_parser::write_source_data_to_sqlite_with_conn(&data, &source.name, &tx)?;
         file_mtimes.insert(path, current_mtime);
         updated_count += 1;
         if let Some(bar) = &bar {
@@ -251,15 +272,16 @@ mod tests {
         fs::create_dir(&notes).unwrap();
         fs::write(notes.join("a.md"), "# A\n").unwrap();
         fs::write(notes.join("b.md"), "# B\n").unwrap();
+        let source = Source::notes(&notes);
         let mut mtimes = std::collections::HashMap::new();
 
-        assert_eq!(do_import_with_tracking(&notes, &db, &mut mtimes, false).unwrap(), 2);
+        assert_eq!(do_import_with_tracking(&source, &db, &mut mtimes, false).unwrap(), 2);
         let backup = fs::read(notes.join("b.md")).unwrap();
         let mtime = fs::metadata(notes.join("b.md")).unwrap().modified().unwrap();
         fs::remove_file(notes.join("b.md")).unwrap();
 
         // Nothing else changed: the deleted note still goes.
-        assert_eq!(do_import_with_tracking(&notes, &db, &mut mtimes, false).unwrap(), 0);
+        assert_eq!(do_import_with_tracking(&source, &db, &mut mtimes, false).unwrap(), 0);
         assert_eq!(note_count(&db), 1);
 
         // Restored with its old mtime (e.g. from the trash): imported again.
@@ -270,7 +292,77 @@ mod tests {
             .unwrap()
             .set_modified(mtime)
             .unwrap();
-        assert_eq!(do_import_with_tracking(&notes, &db, &mut mtimes, false).unwrap(), 1);
+        assert_eq!(do_import_with_tracking(&source, &db, &mut mtimes, false).unwrap(), 1);
         assert_eq!(note_count(&db), 2);
+    }
+
+    #[test]
+    fn test_two_sources_share_a_database() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = dir.path().join("db.sqlite");
+        let (notes, jira) = (dir.path().join("notes"), dir.path().join("jira"));
+        fs::create_dir(&notes).unwrap();
+        fs::create_dir(&jira).unwrap();
+        // Same file name in both directories.
+        fs::write(notes.join("A-1.md"), "# Mine\n\napple #mine [[target]]\n").unwrap();
+        fs::write(notes.join("target.md"), "# Target\n").unwrap();
+        let words = "apple ".repeat(25);
+        fs::write(jira.join("A-1.md"), format!("# Issue\n\n{words}#issue [[target]]\n- [ ] do it\n"))
+            .unwrap();
+        let notes = Source::notes(&notes);
+        let jira = Source::new("jira", &jira);
+        let jira_file = jira.dir.join("A-1.md").to_string_lossy().to_string();
+        let mut mtimes = std::collections::HashMap::new();
+        for source in [&notes, &jira, &notes, &jira] {
+            do_import_with_tracking(source, &db, &mut mtimes, false).unwrap();
+        }
+        assert_eq!(note_count(&db), 3);
+
+        let only = |name: &str| vec![name.to_string()];
+        let find = |sources: &[String]| -> Vec<String> {
+            let criteria = crate::SearchCriteria {
+                text: Some("apple".to_string()),
+                sort_order: Some(crate::SortOrder::Filename),
+                ..Default::default()
+            };
+            let service = crate::DatabaseService::new(db.to_str().unwrap()).with_sources(sources);
+            let notes = service.search_notes(&criteria).unwrap();
+            let segments = service.search_segments(&criteria).unwrap();
+            let names: Vec<String> = notes.into_iter().map(|n| n.filename).collect();
+            let segment_names: Vec<String> = segments.into_iter().map(|s| s.filename).collect();
+            assert_eq!(names, segment_names);
+            names
+        };
+        assert_eq!(find(&[]), [jira_file.clone(), "A-1.md".to_string()]);
+        assert_eq!(find(&only("notes")), ["A-1.md"]);
+        assert_eq!(find(&only("jira")), [jira_file.clone()]);
+
+        let todos = |sources: &[String]| {
+            crate::DatabaseService::new(db.to_str().unwrap())
+                .with_sources(sources)
+                .search_todos(&Default::default())
+                .unwrap()
+                .len()
+        };
+        assert_eq!((todos(&only("jira")), todos(&only("notes"))), (1, 0));
+
+        use crate::commands::{backlinks::get_backlinks, metadata::get_unique_values};
+        assert_eq!(get_backlinks(&db, "target.md", &[]).unwrap().len(), 2);
+        assert_eq!(get_backlinks(&db, "target.md", &only("jira")).unwrap(), [jira_file]);
+        assert_eq!(get_unique_values(&db, "tag", &only("jira")).unwrap(), ["issue"]);
+
+        // A directory that is gone (e.g. unmounted) keeps its notes; a file
+        // that is gone only affects its own source.
+        let moved = dir.path().join("moved");
+        fs::rename(&jira.dir, &moved).unwrap();
+        assert!(do_import_with_tracking(&jira, &db, &mut mtimes, false).is_err());
+        assert_eq!(note_count(&db), 3);
+        fs::rename(&moved, &jira.dir).unwrap();
+        fs::remove_file(jira.dir.join("A-1.md")).unwrap();
+        do_import_with_tracking(&jira, &db, &mut mtimes, false).unwrap();
+        assert_eq!(note_count(&db), 2);
+
+        assert_eq!(crate::commands::clear::clear_sources(&db, &only("notes")).unwrap(), 2);
+        assert_eq!(note_count(&db), 0);
     }
 }
