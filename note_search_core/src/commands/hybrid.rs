@@ -11,6 +11,7 @@ pub fn handle_hybrid_search(
     phrase: &str,
     tags: &Option<String>,
     links: &Option<String>,
+    types: &[String],
     limit: usize,
     format: &Option<String>,
     absolute_path: bool,
@@ -32,7 +33,9 @@ pub fn handle_hybrid_search(
         String::new()
     };
 
-    let database_service = DatabaseService::new(database).with_sources(sources);
+    let database_service = DatabaseService::new(database)
+        .with_sources(sources)
+        .with_types(types);
     match database_service.search_hybrid(phrase, &tags_vec, &links_vec, limit) {
         Ok(results) if results.is_empty() => println!("No matching segments found."),
         Ok(results) => {

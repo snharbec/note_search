@@ -63,6 +63,10 @@ enum Commands {
         #[arg(long = "links")]
         links: Option<String>,
 
+        /// Only results of these types (comma-separated; frontmatter `type`)
+        #[arg(long = "type", value_name = "TYPE,...", value_delimiter = ',')]
+        types: Vec<String>,
+
         /// Maximum number of results (default: 10)
         #[arg(long = "limit", default_value = "10")]
         limit: usize,
@@ -91,6 +95,10 @@ enum Commands {
         #[arg(long = "links")]
         links: Option<String>,
 
+        /// Only results of these types (comma-separated; frontmatter `type`)
+        #[arg(long = "type", value_name = "TYPE,...", value_delimiter = ',')]
+        types: Vec<String>,
+
         /// Maximum number of results (default: 10)
         #[arg(long = "limit", default_value = "10")]
         limit: usize,
@@ -118,7 +126,7 @@ enum Commands {
     /// List the data sources: name, directory and number of indexed notes
     Sources,
 
-    /// Import the markdown files of all data sources into the database
+    /// Import the markdown files, documents and images of all data sources into the database
     Import {
         /// Import only this directory instead of the configured data sources
         #[arg(short, long)]
@@ -464,6 +472,7 @@ fn main() {
             phrase,
             tags,
             links,
+            types,
             limit,
             format,
             absolute_path,
@@ -472,6 +481,7 @@ fn main() {
                 phrase,
                 tags,
                 links,
+                types,
                 *limit,
                 format,
                 *absolute_path,
@@ -483,6 +493,7 @@ fn main() {
             phrase,
             tags,
             links,
+            types,
             limit,
             format,
             absolute_path,
@@ -491,6 +502,7 @@ fn main() {
                 phrase,
                 tags,
                 links,
+                types,
                 *limit,
                 format,
                 *absolute_path,

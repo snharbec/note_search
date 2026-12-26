@@ -27,6 +27,9 @@ The notes directory is `note-search-notes-directory`, else `$NOTE_SEARCH_DIR`, e
 (`$NOTE_SEARCH_DATABASE`). On macOS GUI Emacs, copy these variables from the shell with
 `exec-path-from-shell`.
 
+Results can be documents and images too: PDFs and images open in Emacs, Office files
+and emails in the application the system uses for them.
+
 ## Commands and suggested keys
 
 These mirror the Neovim plugin's `<leader>n` keys.
@@ -54,6 +57,8 @@ These mirror the Neovim plugin's `<leader>n` keys.
 | `SPC n s R` | `note-search-references` | Notes linking to the current note |
 | `SPC n s x` | `note-search-interactive-todo` | Open todos by attribute → value → text |
 | `SPC n s r/d/w/4` | `note-search-search-recent` ... | Notes created recently / today / this week / last 4 weeks |
+| `SPC n f s` | `note-search-select-sources` | Choose the data sources searches cover (see below) |
+| `SPC n f t` | `note-search-select-types` | Choose the types searches show, such as `project`, `document` or `image` |
 | `SPC n s f` | `note-search-search-files` | Find a file in the notes directory |
 | `SPC n l` | `note-search-replace-links` | Turn note names in the buffer into `[[links]]` |
 | `SPC n A` | `note-search-agenda` | Agenda buffer (`C-u` hides the summary) |
@@ -73,6 +78,19 @@ These mirror the Neovim plugin's `<leader>n` keys.
 In `note-search-list` and `note-search-segments`, typing after `@` completes note names and typing
 after `#` completes tags (with Corfu the popup appears on its own; otherwise press `C-M-i`). A
 name that `@` cannot hold, such as one with spaces, is inserted as `[[name]]`.
+
+### Sources and types
+
+`note-search-select-sources` and `note-search-select-types` limit all searches (notes, todos,
+segments, best matches) until you change them again. Separate several choices with commas; `*all*`
+removes the limit. Prompts show what is active: `Note [jira; document, image]: `.
+
+In `note-search-open-note`, `note-search-list`, `note-search-segments` and
+`note-search-live-search`, `C-c s` (sources) and `C-c t` (types) change it without losing the
+input. To start with a limit, set `note-search-sources` or `note-search-result-types`.
+
+The agenda, backlinks in the note, the info panel, link completion and commands that look for files
+(`note-search-find-...`) are not limited. Types need a `note_search` with the `--type` option.
 
 Without a default key: `note-search-browser-history` (import browser history).
 

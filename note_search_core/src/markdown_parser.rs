@@ -636,7 +636,7 @@ fn transliterate_json_value(value: &mut serde_json::Value) {
 /// Transliterate umlauts in every attribute *value* in `header_fields`.
 /// Attribute keys are left untouched, and so is `aliases`: aliases are
 /// matched against link text, which keeps its original spelling.
-fn transliterate_attribute_values(header_fields: &mut HashMap<String, serde_json::Value>) {
+pub(crate) fn transliterate_attribute_values(header_fields: &mut HashMap<String, serde_json::Value>) {
     for (key, value) in header_fields.iter_mut() {
         if key != "aliases" {
             transliterate_json_value(value);
@@ -1634,6 +1634,25 @@ pub fn write_source_data_to_sqlite_with_conn(
     source: &str,
     conn: &rusqlite::Connection,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    write_rows(data, extract_tags_with_hierarchy(&data.body), source, conn)
+}
+
+/// Same as [`write_source_data_to_sqlite_with_conn`], for a file whose body
+/// is not markdown (see `document_parser`): a `#1` in it is no tag.
+pub fn write_document_to_sqlite_with_conn(
+    data: &MarkdownData,
+    source: &str,
+    conn: &rusqlite::Connection,
+) -> Result<(), Box<dyn std::error::Error>> {
+    write_rows(data, HashSet::new(), source, conn)
+}
+
+fn write_rows(
+    data: &MarkdownData,
+    body_tags: HashSet<String>,
+    source: &str,
+    conn: &rusqlite::Connection,
+) -> Result<(), Box<dyn std::error::Error>> {
     let header_json = serde_json::to_string(&data.header.fields)?;
     let links_json = serde_json::to_string(&data.link)?;
 
@@ -1643,7 +1662,7 @@ pub fn write_source_data_to_sqlite_with_conn(
             all_tags.insert(tag.clone());
         }
     }
-    all_tags.extend(extract_tags_with_hierarchy(&data.body));
+    all_tags.extend(body_tags);
     all_tags.extend(data.tags.iter().cloned());
     let tags_json = serde_json::to_string(&all_tags.iter().cloned().collect::<Vec<_>>())?;
 

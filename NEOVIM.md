@@ -1,6 +1,7 @@
 # Neovim Snacks Picker Integration
 
 This module provides a Neovim integration for the `note_search` tool using the Snacks picker.
+Results that are PDF, Office, image or email files open in the system's application for them.
 
 ## Installation
 

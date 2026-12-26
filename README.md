@@ -41,7 +41,7 @@ note_search [OPTIONS] [COMMAND]
   - `--untagged`: Only notes that also have no tags
   - `--absolute-path`: Output absolute paths instead of relative paths
 - `sources`: List the data sources: name, directory and number of indexed notes (see [Data Sources](#data-sources))
-- `import`: Import the markdown files of all data sources into the database
+- `import`: Import the markdown files, documents and images of all data sources into the database (see [Documents and Images](#documents-and-images))
   - `-i, --input <PATH>`: Import only this directory instead of the configured data sources
   - `-o, --output <PATH>`: Output database path (optional, defaults to -d value)
   - `--watch`: Watch mode for continuous monitoring
@@ -157,6 +157,8 @@ All commands accept `-d, --database <PATH>` and `--source <NAME,...>` (see [Data
 - `--sort <FIELD>`: Sort results by field (filename, modified, text)
 - `--list`: List only file locations without segment text
 - `--absolute-path`: Output absolute paths instead of relative paths
+
+`notes`, `todos`, `segments`, `search` and `similar` also take `--type <TYPE,...>`: only results whose frontmatter `type` is one of these, e.g. `--type document,image`. Unlike `--attributes`, it also applies together with `--query`.
 
 **Note:** `segments` does not support `--attributes`, `--search-body`, `--date-range`, `--priority`, or `--due-date*` - those are todo/note-specific and not (yet) available for segment search. Within `--query`, `[attr]`/`[attr:value]` still work (they check the containing note's attributes), but plain-word text search only matches the segment's own text and breadcrumb, not the note's frontmatter.
 
@@ -784,7 +786,7 @@ note_search -d /other/db.sqlite --open  # Uses /other/db.sqlite instead of defau
 
 ### Data Sources
 
-A data source is a directory whose markdown files are indexed. `NOTE_SEARCH_DIR` is the built-in source `notes`. Add more in the `[Sources]` section of `~/.config/note_search/config`, one `name=directory` per line:
+A data source is a directory whose markdown files, [documents and images](#documents-and-images) are indexed. `NOTE_SEARCH_DIR` is the built-in source `notes`. Add more in the `[Sources]` section of `~/.config/note_search/config`, one `name=directory` per line:
 
 ```ini
 [Sources]
@@ -965,6 +967,34 @@ in a page with an embedded `<style>` block. Without `--output`, the file is writ
 PDF export is not currently supported — there's no solid pure-Rust HTML-to-PDF renderer, so it
 would require shelling out to an external tool (e.g. headless Chrome). Pipe the HTML output
 through a tool like `wkhtmltopdf` or Chrome's `--headless --print-to-pdf` if you need PDF today.
+
+### Documents and Images
+
+`import` also reads these files in the data sources, without changing them. Each becomes an entry like a note, so all searches find it by attribute, tag, text and similarity:
+
+| Files | `type` | What is searchable |
+|---|---|---|
+| `.pdf`, `.docx`, `.doc` | `document` | Text (one section per PDF page or Word heading), title, author, subject, keywords |
+| `.xlsx`, `.xlsm`, `.xls`, `.ods` | `spreadsheet` | Cells, one section per 50 rows, up to 10,000 rows per sheet; for `.xlsx`/`.xlsm` also title, author, subject, keywords |
+| `.jpg`, `.png`, `.tif`, `.heic`, `.webp` | `image` | IPTC, XMP and EXIF metadata, not the picture itself |
+| `.eml`, `.msg` (Outlook) | `mail` | Text, subject, sender, recipients, names of the attachments |
+
+```bash
+note_search notes --attributes type=image,city=Bergen   # by metadata
+note_search notes --tags harbour                        # by keyword
+note_search search "detection threshold"                # by text and meaning
+note_search notes --attributes from=jane@example.com    # mails by address or name
+note_search values attr:format                          # which kinds there are
+```
+
+- Attributes: `type`, `format` (the extension), `title`, `keywords`, `created`, `updated`; documents also `author` and `subject`; images also `headline`, `caption`, `creator`, `credit`, `copyright`, `city`, `state`, `country`, `location`, `instructions`, `date_created` and `camera`. A field found in several blocks is taken from IPTC, then XMP, then EXIF.
+- Emails have the attributes `title` (the subject), `from`, `to`, `cc` (names and addresses as separate values), `attachments` and, as `created` and `updated`, the date they were sent. The content of attachments is not searchable; save an attachment as a file to index it.
+- Keywords are also tags, in lowercase and with `-` for spaces. Text in a document that looks like a tag, todo or link is not treated as one.
+- The file name is always searchable. It is all there is for an image without metadata or a scanned PDF without text.
+- A file is skipped while a note in the same directory names it in `source:`, as `convert` writes it.
+- A file that can't be read (damaged, password-protected) is reported once and indexed by name.
+- Hidden directories and Office lock files (`~$...`) are ignored.
+- PDF text is read with poppler's `pdftotext` if installed (`brew install poppler` / `apt install poppler-utils`), else with a simpler built-in reader. `.doc` files need `textutil` (part of macOS) or LibreOffice.
 
 ### Import Markdown Files
 
@@ -1539,6 +1569,9 @@ This is a two-crate Cargo workspace (see `Cargo.toml`):
   - `src/attribute_pair.rs` - Attribute key-value pairs
   - `src/database_service.rs` - Shared database access layer used by both the CLI and the web server
   - `src/jira.rs` - JIRA API integration
+  - `src/document_parser.rs` - Indexing of PDF, Word, Excel and image files
+  - `src/email_reader.rs` - `.eml` and `.msg` files for indexing
+  - `src/image_metadata.rs` - IPTC, XMP and EXIF metadata of images
   - `src/converter.rs` - Web page / document / email / message to markdown conversion
   - `src/web/` - Embedded `axum` web server (dashboard + JSON API)
 - `lua/note_search/` - Neovim plugin (Snacks picker integration); see `NEOVIM.md`
@@ -1559,6 +1592,8 @@ Core crate (`note_search_core`):
 - `reqwest` - HTTP client (JIRA API, web page/GitHub/Reddit conversion)
 - `scraper`, `html2md` - HTML parsing and HTML-to-markdown conversion
 - `docx-rs`, `lopdf` - `.docx` and `.pdf` document conversion
+- `calamine`, `zip` - Spreadsheets and Office document properties
+- `kamadak-exif` - EXIF metadata of images
 - `mail-parser`, `msg_parser` - `.eml` and Outlook `.msg` conversion
 - `url` - URL parsing
 - `dirs` - Platform config/data directory lookup

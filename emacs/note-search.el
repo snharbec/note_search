@@ -66,6 +66,16 @@
   "Database file passed with -d.  nil lets note_search use $NOTE_SEARCH_DATABASE."
   :type '(choice (const :tag "CLI default" nil) file))
 
+(defcustom note-search-sources nil
+  "Data sources the searches cover, as a list of names.  nil means all.
+Change it for the session with `note-search-select-sources'."
+  :type '(repeat string))
+
+(defcustom note-search-result-types nil
+  "Types (the `type' attribute) the searches show, as a list.  nil means all.
+Change it for the session with `note-search-select-types'."
+  :type '(repeat string))
+
 (defcustom note-search-find-command "fd"
   "The fd executable used to list note files."
   :type 'string)
@@ -196,6 +206,29 @@ Read when the package is loaded."
   (when note-search-database
     (list "-d" (expand-file-name note-search-database))))
 
+(defun note-search--filtered (args)
+  "ARGS plus the source and type filter, if their command is a search.
+Everything else, such as completing link names, always sees all notes."
+  (append args
+          (and note-search-sources
+               (member (car args) '("notes" "todos" "segments" "search" "values" "attributes"))
+               (list "--source" (string-join note-search-sources ",")))
+          (and note-search-result-types
+               (member (car args) '("notes" "todos" "segments" "search"))
+               (list "--type" (string-join note-search-result-types ",")))))
+
+(defun note-search--filter-label ()
+  "The active source and type filter as \" [jira; image, document]\", or \"\"."
+  (let ((parts (delq nil (list (and note-search-sources
+                                    (string-join note-search-sources ", "))
+                               (and note-search-result-types
+                                    (string-join note-search-result-types ", "))))))
+    (if parts (format " [%s]" (string-join parts "; ")) "")))
+
+(defun note-search--prompt (prompt)
+  "PROMPT, which ends in \": \", with the active filter shown in it."
+  (concat (string-remove-suffix ": " prompt) (note-search--filter-label) ": "))
+
 (defun note-search--run (&rest args)
   "Run note_search with ARGS.  Return (EXIT-CODE . OUTPUT), stderr merged."
   (with-temp-buffer
@@ -212,12 +245,13 @@ Read when the package is loaded."
 
 (defun note-search--lines (&rest args)
   "Run note_search with ARGS and return stdout lines.
-Return nil on failure or when note_search reports that nothing was found."
+Searches are limited by the source and type filter.  Return nil on
+failure or when note_search reports that nothing was found."
   (with-temp-buffer
     (let* ((default-directory (note-search-notes-dir))
            (err (make-temp-file "note-search-err"))
            (code (apply #'process-file note-search-command nil (list t err) nil
-                        (append (note-search--base-args) args))))
+                        (append (note-search--base-args) (note-search--filtered args)))))
       (unwind-protect
           (if (eq code 0)
               (seq-remove (lambda (line) (string-match-p note-search--empty-result-re line))
@@ -278,11 +312,24 @@ Handles todo lines (\"file\":N text) and note lines (file [N todos, M links])."
                            ((file-exists-p (car loc))))
                  (consult--marker-from-line-column (funcall open (car loc)) (cdr loc) 0))))))
 
+(defun note-search--find-file (file &optional other-window)
+  "Open FILE, in the other window if OTHER-WINDOW is non-nil.
+Office files and emails go to the application the system uses for them.  Return
+non-nil for a note, nil for a document or image, which has no lines."
+  (let ((ext (downcase (or (file-name-extension file) ""))))
+    (cond
+     ((member ext '("docx" "doc" "xlsx" "xlsm" "xls" "ods" "eml" "msg"))
+      (call-process (if (eq system-type 'darwin) "open" "xdg-open")
+                    nil 0 nil (expand-file-name file))
+      nil)
+     (t (if other-window (find-file-other-window file) (find-file file))
+        (not (member ext '("pdf" "jpg" "jpeg" "png" "tif" "tiff" "heic" "webp")))))))
+
 (defun note-search--visit (loc)
   "Open LOC, a (FILE . LINE) pair."
-  (find-file (car loc))
-  (goto-char (point-min))
-  (forward-line (1- (cdr loc))))
+  (when (note-search--find-file (car loc))
+    (goto-char (point-min))
+    (forward-line (1- (cdr loc)))))
 
 (defun note-search--pick (prompt lines &optional category candidate)
   "Pick one of the note_search result LINES with PROMPT and open it.
@@ -542,6 +589,80 @@ Interactively, choose the type."
           (message "Created day note: %s" date)))
       (find-file file))))
 
+;;;; Source and type filter
+
+(defun note-search--read-filter (prompt values)
+  "Read some of VALUES with PROMPT, comma-separated.  Return nil for all."
+  (let* ((values (cons "*all*" values))
+         ;; Keep the order, so `*all*' comes first.
+         (table (lambda (string pred action)
+                  (if (eq action 'metadata)
+                      '(metadata (display-sort-function . identity)
+                                 (cycle-sort-function . identity))
+                    (complete-with-action action values string pred))))
+         (chosen (completing-read-multiple prompt table nil t)))
+    (unless (member "*all*" chosen)
+      (delete-dups (delete "" chosen)))))
+
+;;;###autoload
+(defun note-search-select-sources ()
+  "Choose the data sources that searches cover; `*all*' for all of them.
+Separate several with commas.  Applies until changed; prompts show it."
+  (interactive)
+  (let ((names (mapcar (lambda (line) (car (split-string line "\t")))
+                       (note-search--lines "sources"))))
+    (unless names (user-error "No data sources found"))
+    (setq note-search-sources
+          (note-search--read-filter "Search in sources (comma-separated): " names))
+    (message "Searching %s" (if note-search-sources
+                                (string-join note-search-sources ", ")
+                              "all sources"))))
+
+;;;###autoload
+(defun note-search-select-types ()
+  "Choose the types of notes and documents that searches show; `*all*' for all.
+Offers the types found in the selected sources.  Separate several with
+commas.  Applies until changed; prompts show it."
+  (interactive)
+  (let ((types (or (note-search-attribute-values "type")
+                   (user-error "No types found in database"))))
+    (setq note-search-result-types
+          (note-search--read-filter "Show types (comma-separated): " types))
+    (message "Showing %s" (if note-search-result-types
+                              (string-join note-search-result-types ", ")
+                            "all types"))))
+
+(defvar note-search--restart nil
+  "Function that opens the current picker again, called with the input.")
+
+(defun note-search--change-filter (select)
+  "Leave the picker, run SELECT and open the picker with the same input.
+Quitting SELECT keeps the filter."
+  (let ((input (minibuffer-contents-no-properties))
+        (restart note-search--restart))
+    (run-at-time 0 nil (lambda ()
+                         (condition-case err
+                             (funcall select)
+                           (quit nil)
+                           (user-error (message "%s" (error-message-string err))))
+                         (funcall restart input)))
+    (abort-recursive-edit)))
+
+(defun note-search-picker-select-sources ()
+  "Change the data sources from within a picker, keeping the input."
+  (interactive)
+  (note-search--change-filter #'note-search-select-sources))
+
+(defun note-search-picker-select-types ()
+  "Change the types from within a picker, keeping the input."
+  (interactive)
+  (note-search--change-filter #'note-search-select-types))
+
+(defvar-keymap note-search-filter-map
+  :doc "Minibuffer keys of the pickers that change the filter."
+  "C-c s" #'note-search-picker-select-sources
+  "C-c t" #'note-search-picker-select-types)
+
 ;;;; Searches
 
 (defvar note-search--last-search nil
@@ -562,10 +683,10 @@ Interactively, choose the type."
                        (list "--absolute-path" "--sort" "created")))
          (lines (apply #'note-search--lines args)))
     (if lines
-        (note-search--pick "Note Search: " lines 'file)
+        (note-search--pick (note-search--prompt "Note Search: ") lines 'file)
       (if links
-          (message "No notes link to %s" links)
-        (message "No notes found")))))
+          (message "No notes link to %s%s" links (note-search--filter-label))
+        (message "No notes found%s" (note-search--filter-label))))))
 
 (cl-defun note-search-search-todos (&key priority due-date open closed tags text attributes)
   "Search todos with the given filters and pick one."
@@ -579,8 +700,8 @@ Interactively, choose the type."
                        (list "--absolute-path")))
          (lines (apply #'note-search--lines args)))
     (if lines
-        (note-search--pick "Todo Search: " lines)
-      (message "No todos found"))))
+        (note-search--pick (note-search--prompt "Todo Search: ") lines)
+      (message "No todos found%s" (note-search--filter-label)))))
 
 (defun note-search--read-attribute-value ()
   "Ask for an attribute, then one of its values.  Return (ATTR . VALUE)."
@@ -675,19 +796,23 @@ then pick one of the matching notes."
   (note-search-search-notes :search-body text))
 
 ;;;###autoload
-(defun note-search-live-search ()
-  "Search note titles, bodies and frontmatter as you type, best match first."
+(defun note-search-live-search (&optional initial)
+  "Search note titles, bodies and frontmatter as you type, best match first.
+INITIAL is the starting input.  \\<note-search-filter-map>\\[note-search-picker-select-sources] and \\[note-search-picker-select-types] change the sources and types."
   (interactive)
   (let* ((default-directory (note-search-notes-dir))
+         (note-search--restart #'note-search-live-search)
          (base (cons note-search-command (note-search--base-args)))
          (cand (consult--read
                 (consult--process-collection
                     (lambda (input)
-                      (append base '("notes" "--absolute-path" "--list")
+                      (append base (note-search--filtered '("notes" "--absolute-path" "--list"))
                               (unless (string-empty-p input) (list "--text" input))))
                   :min-input 0
                   :transform (consult--async-map #'note-search--candidate))
-                :prompt "Note Search: "
+                :prompt (note-search--prompt "Note Search: ")
+                :initial initial
+                :keymap note-search-filter-map
                 :category 'file
                 :sort nil
                 :require-match t
@@ -793,10 +918,10 @@ into a candidate.  INITIAL is the starting input, KEYMAP extra minibuffer keys."
          (cand (minibuffer-with-setup-hook #'note-search--query-minibuffer-setup
                  (consult--read
                   (consult--process-collection
-                   (lambda (input) (append base (funcall args input)))
+                   (lambda (input) (append base (note-search--filtered (funcall args input))))
                    :min-input 0
                    :transform (note-search--unique-transform candidate))
-                  :prompt prompt
+                  :prompt (note-search--prompt prompt)
                   :initial initial
                   :keymap keymap
                   :category 'note-search-note
@@ -810,17 +935,20 @@ into a candidate.  INITIAL is the starting input, KEYMAP extra minibuffer keys."
 (defvar note-search-list-map)
 
 ;;;###autoload
-(defun note-search-list ()
+(defun note-search-list (&optional initial)
   "List all notes, newest modified first, and narrow them as you type.
 The input is a note_search query: `@name' links to note name, `#tag'
 has the tag, a plain word is in the title, body or frontmatter.
 All terms must match.  After `@' and `#', `completion-at-point'
 offers note names and tags.  \\<note-search-list-map>\\[embark-act] offers note actions,
-\\[note-search-list-switch-to-segments] searches segments with the same query."
+\\[note-search-list-switch-to-segments] searches segments with the same query,
+\\[note-search-picker-select-sources] and \\[note-search-picker-select-types] change the sources and types.  INITIAL is the
+starting query."
   (interactive)
-  (note-search--live-query "Notes (@link #tag word): "
-                           #'note-search--list-args #'note-search--list-candidate
-                           nil note-search-list-map))
+  (let ((note-search--restart #'note-search-list))
+    (note-search--live-query "Notes (@link #tag word): "
+                             #'note-search--list-args #'note-search--list-candidate
+                             initial note-search-list-map)))
 
 (defvar note-search-segments-map)
 
@@ -829,11 +957,13 @@ offers note names and tags.  \\<note-search-list-map>\\[embark-act] offers note 
   "List note segments (heading sections), newest first; narrow as you type.
 Same query syntax as `note-search-list'; tags, links and attributes of a
 heading also apply to its subsections.  INITIAL is the starting query.
-\\<note-search-segments-map>\\[note-search-switch-to-notes] switches to `note-search-open-note' with the same input."
+\\<note-search-segments-map>\\[note-search-switch-to-notes] switches to `note-search-open-note' with the same input,
+\\[note-search-picker-select-sources] and \\[note-search-picker-select-types] change the sources and types."
   (interactive)
-  (note-search--live-query "Segments (@link #tag word): "
-                           #'note-search--segment-args #'note-search--segment-candidate
-                           initial note-search-segments-map))
+  (let ((note-search--restart #'note-search-segments))
+    (note-search--live-query "Segments (@link #tag word): "
+                             #'note-search--segment-args #'note-search--segment-candidate
+                             initial note-search-segments-map)))
 
 ;;;; Note picker
 
@@ -933,8 +1063,8 @@ The preview jumps to the first match."
 
 (defun note-search-note-open-split (cand)
   "Embark action: open note CAND in another window, at its line."
-  (find-file-other-window (note-search--note-file cand))
-  (when-let* ((loc (get-text-property 0 'note-search-loc cand)))
+  (when-let* (((note-search--find-file (note-search--note-file cand) t))
+              (loc (get-text-property 0 'note-search-loc cand)))
     (goto-char (point-min))
     (forward-line (1- (cdr loc)))))
 
@@ -992,6 +1122,7 @@ The reverse of `note-search--segment-query'; `[[name]]' becomes `@name'."
 
 (defvar-keymap note-search-segments-map
   :doc "Minibuffer keys in `note-search-segments'."
+  :parent note-search-filter-map
   "C-o" #'embark-act
   "C-s" #'note-search-switch-to-notes)
 
@@ -1004,11 +1135,13 @@ The reverse of `note-search--segment-query'; `[[name]]' becomes `@name'."
 
 (defvar-keymap note-search-list-map
   :doc "Minibuffer keys in `note-search-list'."
+  :parent note-search-filter-map
   "C-o" #'embark-act
   "C-s" #'note-search-list-switch-to-segments)
 
 (defvar-keymap note-search-note-map
   :doc "Minibuffer keys in `note-search-open-note'."
+  :parent note-search-filter-map
   "C-o" #'embark-act
   "C-s" #'note-search-switch-to-segments)
 
@@ -1020,19 +1153,21 @@ Each word you type must match (with orderless: in any order) the
 path, title or a key: `#tag', `@link', or a frontmatter field like
 `type:project'.  The preview highlights the words.  \\<note-search-note-map>\\[embark-act] offers:
 insert link, open in other window, show backlinks.
-\\[note-search-switch-to-segments] searches heading sections with the same input."
+\\[note-search-switch-to-segments] searches heading sections with the same input,
+\\[note-search-picker-select-sources] and \\[note-search-picker-select-types] change the sources and types."
   (interactive)
   (let* ((default-directory (note-search-notes-dir))
+         (note-search--restart #'note-search-open-note)
          (lines (or (note-search--lines "notes" "--absolute-path" "--sort" "modified"
                                         "--format" "{filename}\t{title}\t{tags}\t{links}\t{fields}")
-                    (user-error "No notes in the database")))
+                    (user-error "No notes in the database%s" (note-search--filter-label))))
          (note-search--query-values nil)
          (note-search--query-tags nil)
          (cand (minibuffer-with-setup-hook
                    (lambda () (setq-local completion-at-point-functions
                                           (list #'note-search--note-key-capf)))
                  (consult--read (delq nil (mapcar #'note-search--note-candidate lines))
-                              :prompt "Note: "
+                              :prompt (note-search--prompt "Note: ")
                               :initial initial
                               :category 'note-search-note
                               :sort nil
@@ -1040,7 +1175,7 @@ insert link, open in other window, show backlinks.
                               :keymap note-search-note-map
                               :lookup #'consult--lookup-member
                               :state (note-search--note-state)))))
-    (when cand (find-file (note-search--note-file cand)))))
+    (when cand (note-search--find-file (note-search--note-file cand)))))
 
 ;;;###autoload
 (defun note-search-ranked-search (phrase)
@@ -1056,9 +1191,9 @@ active region's text, otherwise it is read from the minibuffer."
            (read-string "Search (best match): "))))
   (when (string-blank-p phrase)
     (user-error "Nothing to search for"))
-  (note-search--pick "Best matches: "
+  (note-search--pick (note-search--prompt "Best matches: ")
                      (or (apply #'note-search--lines (note-search--ranked-args phrase))
-                         (user-error "No matching sections found"))
+                         (user-error "No matching sections found%s" (note-search--filter-label)))
                      'note-search #'note-search--ranked-candidate))
 
 (defun note-search--wiki-link-at-point ()

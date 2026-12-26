@@ -1,4 +1,5 @@
-//! Data sources: the directories whose markdown files are indexed.
+//! Data sources: the directories whose markdown files and documents
+//! are indexed.
 //!
 //! `NOTE_SEARCH_DIR` is the built-in source `notes`. Others come from the
 //! `[Sources]` section of the config file (`jira=~/Documents/jira`). All of

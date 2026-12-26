@@ -1,5 +1,5 @@
 use chrono::Local;
-use docx_rs::{DocumentChild, ParagraphChild, RunChild};
+use docx_rs::{DocumentChild, ParagraphChild, RunChild, TableCellContent, TableChild, TableRowChild};
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -202,7 +202,7 @@ fn extract_main_content(html: &str) -> String {
 }
 
 /// Convert Word document to markdown
-fn convert_docx(path: &Path) -> Result<(String, Option<String>), Box<dyn Error>> {
+pub(crate) fn convert_docx(path: &Path) -> Result<(String, Option<String>), Box<dyn Error>> {
     // Read file content
     let content = fs::read(path)?;
     let docx = docx_rs::read_docx(&content)?;
@@ -212,6 +212,10 @@ fn convert_docx(path: &Path) -> Result<(String, Option<String>), Box<dyn Error>>
 
     // Extract paragraphs from document children
     for child in docx.document.children {
+        if let DocumentChild::Table(table) = &child {
+            markdown.push_str(&table_to_markdown(table));
+            markdown.push('\n');
+        }
         if let DocumentChild::Paragraph(paragraph) = child {
             let text = extract_text_from_paragraph(&paragraph);
 
@@ -259,21 +263,66 @@ fn heading_level_from_style(style_id: &str) -> Option<u32> {
         .filter(|level| (1..=6).contains(level))
 }
 
+/// A Word table as a markdown table; its first row is the header.
+fn table_to_markdown(table: &docx_rs::Table) -> String {
+    let mut markdown = String::new();
+    for (i, TableChild::TableRow(row)) in table.rows.iter().enumerate() {
+        let cells: Vec<String> = row
+            .cells
+            .iter()
+            .map(|TableRowChild::TableCell(cell)| table_cell_text(cell))
+            .collect();
+        markdown.push_str(&format!("| {} |\n", cells.join(" | ")));
+        if i == 0 {
+            markdown.push_str(&format!("|{}\n", " --- |".repeat(cells.len())));
+        }
+    }
+    markdown
+}
+
+/// Text of a table cell on one line, including tables nested in it.
+fn table_cell_text(cell: &docx_rs::TableCell) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for content in &cell.children {
+        match content {
+            TableCellContent::Paragraph(paragraph) => {
+                parts.push(extract_text_from_paragraph(paragraph));
+            }
+            TableCellContent::Table(table) => {
+                for TableChild::TableRow(row) in &table.rows {
+                    for TableRowChild::TableCell(cell) in &row.cells {
+                        parts.push(table_cell_text(cell));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    parts.retain(|p| !p.trim().is_empty());
+    parts.join(" ").replace('|', "\\|")
+}
+
 /// Helper function to extract text from a paragraph
 fn extract_text_from_paragraph(paragraph: &docx_rs::Paragraph) -> String {
     let mut text = String::new();
+    push_paragraph_text(&paragraph.children, &mut text);
+    text
+}
 
-    for child in &paragraph.children {
-        if let ParagraphChild::Run(run) = child {
-            for run_child in &run.children {
-                if let RunChild::Text(text_content) = run_child {
-                    text.push_str(&text_content.text);
+fn push_paragraph_text(children: &[ParagraphChild], text: &mut String) {
+    for child in children {
+        match child {
+            ParagraphChild::Run(run) => {
+                for run_child in &run.children {
+                    if let RunChild::Text(text_content) = run_child {
+                        text.push_str(&text_content.text);
+                    }
                 }
             }
+            ParagraphChild::Hyperlink(link) => push_paragraph_text(&link.children, text),
+            _ => {}
         }
     }
-
-    text
 }
 
 /// Convert PDF to markdown

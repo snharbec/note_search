@@ -20,7 +20,9 @@ pub fn handle_todos_search(args: &TodoSearchArgs, database: &str, sources: &[Str
         criteria.base_path = note_dir;
     }
 
-    let database_service = DatabaseService::new(&criteria.database_path).with_sources(sources);
+    let database_service = DatabaseService::new(&criteria.database_path)
+        .with_sources(sources)
+        .with_types(&args.common.types);
 
     match database_service.search_todos(&criteria) {
         Ok(results) => {
@@ -78,7 +80,9 @@ pub fn handle_notes_search(args: &CommonSearchArgs, database: &str, sources: &[S
         criteria.base_path = note_dir;
     }
 
-    let database_service = DatabaseService::new(&criteria.database_path).with_sources(sources);
+    let database_service = DatabaseService::new(&criteria.database_path)
+        .with_sources(sources)
+        .with_types(&args.types);
 
     match with_relaxed_fallback(&criteria, |c| database_service.search_notes(c)) {
         Ok((results, relaxed)) => {

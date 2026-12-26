@@ -44,6 +44,10 @@ pub struct CommonSearchArgs {
     #[arg(long = "end-date")]
     pub end_date: Option<String>,
 
+    /// Only results of these types (comma-separated; frontmatter `type`)
+    #[arg(long = "type", value_name = "TYPE,...", value_delimiter = ',')]
+    pub types: Vec<String>,
+
     /// Configure output format string
     #[arg(long = "format")]
     pub format: Option<String>,
@@ -126,6 +130,10 @@ pub struct SegmentSearchArgs {
     /// Example: --query "#urgent [[ProjectX]] (bug OR feature)"
     #[arg(long = "query")]
     pub query: Option<String>,
+
+    /// Only results of these types (comma-separated; frontmatter `type`)
+    #[arg(long = "type", value_name = "TYPE,...", value_delimiter = ',')]
+    pub types: Vec<String>,
 
     /// Configure output format string
     #[arg(long = "format")]
