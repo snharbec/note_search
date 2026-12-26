@@ -211,10 +211,11 @@ Read when the package is loaded."
 Everything else, such as completing link names, always sees all notes."
   (append args
           (and note-search-sources
-               (member (car args) '("notes" "todos" "segments" "search" "values" "attributes"))
+               (member (car args) '("notes" "todos" "segments" "search" "similar"
+                                    "values" "attributes"))
                (list "--source" (string-join note-search-sources ",")))
           (and note-search-result-types
-               (member (car args) '("notes" "todos" "segments" "search"))
+               (member (car args) '("notes" "todos" "segments" "search" "similar"))
                (list "--type" (string-join note-search-result-types ",")))))
 
 (defun note-search--filter-label ()
@@ -1195,6 +1196,76 @@ active region's text, otherwise it is read from the minibuffer."
                      (or (apply #'note-search--lines (note-search--ranked-args phrase))
                          (user-error "No matching sections found%s" (note-search--filter-label)))
                      'note-search #'note-search--ranked-candidate))
+
+(defvar note-search--backlinks-start)
+
+;; Ollama only reads the start of longer texts anyway.
+(defconst note-search--similar-max-chars 20000
+  "How much of a note `note-search-similar' compares.")
+
+(defun note-search--similar-text (section)
+  "Text of the note in this buffer, without frontmatter and backlinks.
+With SECTION non-nil, only from the heading above point to the next one."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (let ((pos (point))
+            (beg (progn (goto-char (point-min))
+                        (if (and (looking-at "---$")
+                                 (re-search-forward "^---$" nil t 2))
+                            (line-beginning-position 2)
+                          (point-min))))
+            (end (or note-search--backlinks-start (point-max))))
+        (when section
+          (let (fence)
+            (goto-char beg)
+            (while (< (point) end)
+              (cond ((looking-at "[ \t]*\\(```\\|~~~\\)") (setq fence (not fence)))
+                    ((or fence (not (looking-at "#+ "))))
+                    ((<= (point) pos) (setq beg (point)))
+                    (t (setq end (point))))
+              (forward-line 1))))
+        (string-trim (buffer-substring-no-properties
+                      beg (min end (+ beg note-search--similar-max-chars))))))))
+
+(defun note-search--similar-lines (lines file)
+  "Keep the first (best) of the result LINES for each note, none for FILE."
+  (let ((own (file-truename file)) seen)
+    (seq-filter (lambda (line)
+                  (when (string-match "\\`[0-9.]+  [0-9]+\t\\([^\t]+\\)\t" line)
+                    (let ((other (match-string 1 line)))
+                      (unless (member other seen)
+                        (push other seen)
+                        (not (equal (file-truename other) own))))))
+                lines)))
+
+(defun note-search--similar-candidate (line)
+  "Like `note-search--ranked-candidate' for LINE, but shows the score."
+  (when (string-match "\\`\\([0-9.]+\\)  \\([0-9]+\\)\t\\([^\t]+\\)\t\\([^\t]*\\)\t" line)
+    (note-search--format-segment (substring (match-string 1 line) 0 4) line)))
+
+;;;###autoload
+(defun note-search-similar (&optional section)
+  "Show the notes closest in meaning to the current note, best first.
+With SECTION (interactively, the prefix argument), compare only the
+heading section at point.  Each note is listed once, at its best
+matching section.  Needs EMBEDDING_MODEL, like `note_search similar'."
+  (interactive "P")
+  (unless (note-search--markdown-file-p) (user-error "Not a markdown note"))
+  (let ((text (note-search--similar-text section)))
+    (when (string-empty-p text) (user-error "Nothing to compare"))
+    (note-search--pick
+     (note-search--prompt (if section "Similar to section: " "Similar notes: "))
+     (or (seq-take (note-search--similar-lines
+                    ;; Many of the results can be sections of the same note.
+                    ;; The space keeps a leading "-" from looking like an option.
+                    (note-search--lines "similar" (concat " " text)
+                                        "--absolute-path" "--limit" "200"
+                                        "--format" "{start_line}\t{filename}\t{breadcrumb}\t{text}")
+                    buffer-file-name)
+                   30)
+         (user-error "No similar notes found%s" (note-search--filter-label)))
+     'note-search #'note-search--similar-candidate)))
 
 (defun note-search--wiki-link-at-point ()
   "Return the name inside the [[...]] link at point, or nil."
