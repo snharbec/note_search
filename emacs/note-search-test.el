@@ -91,6 +91,46 @@
                             (substring-no-properties cand))))
   (should-not (note-search--ranked-candidate "No matching segments found.")))
 
+(ert-deftest note-search-test-similar-text ()
+  (with-temp-buffer
+    (insert "---\ntype: note\n---\n# A\nintro\n## B\n```sh\n# comment\n```\ntail\n## C\nend\n")
+    (should (string-prefix-p "# A\nintro" (note-search--similar-text nil)))
+    (should (string-suffix-p "## C\nend" (note-search--similar-text nil)))
+    (goto-char (point-min))
+    (search-forward "tail")
+    (should (equal (note-search--similar-text t) "## B\n```sh\n# comment\n```\ntail"))
+    ;; Inline backlinks are not part of the note.
+    (goto-char (point-max))
+    (setq note-search--backlinks-start (copy-marker (point)))
+    (save-excursion (insert "# Backlinks\nother note"))
+    (should (string-suffix-p "## C\nend" (note-search--similar-text nil)))
+    (should (equal (note-search--similar-text t) "## C\nend"))))
+
+(ert-deftest note-search-test-similar ()
+  (let ((note-search-sources '("jira")) (note-search-result-types nil) args picked)
+    (cl-letf (((symbol-function 'process-file)
+               (lambda (_program _in _out _display &rest a)
+                 (setq args a)
+                 (insert "0.9000  1\t/n/me.md\tme.md\t# Me\n"
+                         "0.8123  7\t/n/a.md\ta.md > X\t## X / text\n"
+                         "0.7000  1\t/n/a.md\ta.md\t# A\n"
+                         "0.6000  3\t/n/b.md\tb.md\t# B\n")
+                 0))
+              ((symbol-function 'note-search--pick)
+               (lambda (_prompt lines _category candidate)
+                 (setq picked (mapcar candidate lines)))))
+      (with-temp-buffer
+        (setq buffer-file-name "/n/me.md")
+        (insert "- [ ] starts with a dash")
+        (note-search-similar)
+        (setq buffer-file-name nil)))
+    (should (equal (mapcar #'substring-no-properties picked)
+                   '("0.81  a > X  ## X / text" "0.60  b  # B")))
+    (should (equal (get-text-property 0 'note-search-loc (car picked)) '("/n/a.md" . 7)))
+    ;; Must not look like an option.
+    (should (equal (cadr args) " - [ ] starts with a dash"))
+    (should (member "--source" args))))
+
 (ert-deftest note-search-test-note-candidate ()
   (let* ((note-search-notes-directory "/n")
          (cand (note-search--note-candidate
