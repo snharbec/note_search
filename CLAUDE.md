@@ -124,6 +124,10 @@ the same `MarkdownData`. Their text is not markdown, so it must not go through t
 extraction; they are written with `write_document_to_sqlite_with_conn`. `do_import_with_tracking`
 imports them after the notes and skips files that a note next to them names in `source:`.
 
+`code_parser.rs` does the same for sources from the config's `[Code]` section (`Source::code`), which
+hold source code only. Queries that treat rows as notes with a name need `sources::NOT_CODE_SQL`.
+Code is written without embeddings; `import::add_missing_embeddings` fills them in afterwards.
+
 ### Other integrations
 
 - `jira.rs` / `commands/jira.rs` — JIRA REST import (single issue or JQL query) as markdown with

@@ -70,7 +70,8 @@ pub fn find_orphans(
 
     let filenames: Vec<String> = conn
         .prepare(&format!(
-            "SELECT filename FROM markdown_data WHERE {} ORDER BY filename",
+            "SELECT filename FROM markdown_data WHERE {} AND {} ORDER BY filename",
+            crate::sources::NOT_CODE_SQL,
             crate::sources::filter_sql("filename", sources)
         ))?
         .query_map([], |r| r.get(0))?

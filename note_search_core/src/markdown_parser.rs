@@ -1634,7 +1634,8 @@ pub fn write_source_data_to_sqlite_with_conn(
     source: &str,
     conn: &rusqlite::Connection,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    write_rows(data, extract_tags_with_hierarchy(&data.body), source, conn)
+    let embed = crate::embeddings::embeddings_enabled();
+    write_rows(data, extract_tags_with_hierarchy(&data.body), source, embed, conn)
 }
 
 /// Same as [`write_source_data_to_sqlite_with_conn`], for a file whose body
@@ -1644,13 +1645,26 @@ pub fn write_document_to_sqlite_with_conn(
     source: &str,
     conn: &rusqlite::Connection,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    write_rows(data, HashSet::new(), source, conn)
+    let embed = crate::embeddings::embeddings_enabled();
+    write_rows(data, HashSet::new(), source, embed, conn)
+}
+
+/// Same as [`write_document_to_sqlite_with_conn`], but leaves embeddings of
+/// new text to `import::add_missing_embeddings`: a repository can need
+/// thousands, too many to hold a transaction for.
+pub fn write_code_to_sqlite_with_conn(
+    data: &MarkdownData,
+    source: &str,
+    conn: &rusqlite::Connection,
+) -> Result<(), Box<dyn std::error::Error>> {
+    write_rows(data, HashSet::new(), source, false, conn)
 }
 
 fn write_rows(
     data: &MarkdownData,
     body_tags: HashSet<String>,
     source: &str,
+    embed: bool,
     conn: &rusqlite::Connection,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let header_json = serde_json::to_string(&data.header.fields)?;
@@ -1795,12 +1809,11 @@ fn write_rows(
     }
 
     let document_attributes = flatten_attributes(&data.header.fields);
-    let embeddings_enabled = crate::embeddings::embeddings_enabled();
 
     for segment in &data.segments {
         let embedding_bytes: Option<Vec<u8>> = match previous_embeddings.get(&segment.text) {
             Some(bytes) => Some(bytes.clone()),
-            None if embeddings_enabled => match crate::embeddings::embed_chunked(&segment.text) {
+            None if embed => match crate::embeddings::embed_chunked(&segment.text) {
                 Ok(vector) => Some(crate::embeddings::embedding_to_bytes(&vector)),
                 Err(e) => {
                     eprintln!(

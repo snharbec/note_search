@@ -34,7 +34,8 @@ pub fn get_note_names(
 
     // Get unique filenames from markdown_data table, extract basename without path and .md extension
     let mut stmt = conn.prepare(&format!(
-        "SELECT DISTINCT filename FROM markdown_data WHERE filename IS NOT NULL AND {}",
+        "SELECT DISTINCT filename FROM markdown_data WHERE filename IS NOT NULL AND {} AND {}",
+        crate::sources::NOT_CODE_SQL,
         crate::sources::filter_sql("filename", sources)
     ))?;
 

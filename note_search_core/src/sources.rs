@@ -2,9 +2,9 @@
 //! are indexed.
 //!
 //! `NOTE_SEARCH_DIR` is the built-in source `notes`. Others come from the
-//! `[Sources]` section of the config file (`jira=~/Documents/jira`). All of
-//! them share one database; `markdown_data.source` says which one a note
-//! belongs to.
+//! `[Sources]` section of the config file (`jira=~/Documents/jira`), and
+//! from `[Code]` for directories with source code. All of them share one
+//! database; `markdown_data.source` says which one a note belongs to.
 
 use std::path::{Path, PathBuf};
 
@@ -15,6 +15,8 @@ pub const DEFAULT_SOURCE: &str = "notes";
 pub struct Source {
     pub name: String,
     pub dir: PathBuf,
+    /// Index source code (see `code_parser`) instead of notes and documents.
+    pub code: bool,
 }
 
 impl Source {
@@ -22,6 +24,14 @@ impl Source {
         Source {
             name: name.to_string(),
             dir: dir.into(),
+            code: false,
+        }
+    }
+
+    pub fn code(name: &str, dir: impl Into<PathBuf>) -> Self {
+        Source {
+            code: true,
+            ..Source::new(name, dir)
         }
     }
 
@@ -79,13 +89,13 @@ pub fn configured() -> Result<Vec<Source>, String> {
 
 fn parse_sources(config: &str) -> Result<Vec<Source>, String> {
     let mut sources: Vec<Source> = Vec::new();
-    let mut in_section = false;
+    let mut section = "";
     for line in config.lines().map(str::trim) {
         if line.starts_with('[') && line.ends_with(']') {
-            in_section = line == "[Sources]";
+            section = line;
             continue;
         }
-        if !in_section || line.starts_with(';') || line.starts_with('#') {
+        if !matches!(section, "[Sources]" | "[Code]") || line.starts_with(';') || line.starts_with('#') {
             continue;
         }
         let Some((name, dir)) = line.split_once('=') else {
@@ -94,18 +104,18 @@ fn parse_sources(config: &str) -> Result<Vec<Source>, String> {
         let (name, dir) = (name.trim(), dir.trim());
         if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
             return Err(format!(
-                "Invalid source name '{}' in [Sources]: use letters, digits, '-' and '_'",
-                name
+                "Invalid source name '{}' in {}: use letters, digits, '-' and '_'",
+                name, section
             ));
         }
         if name == DEFAULT_SOURCE {
             return Err(format!(
-                "Source name '{}' in [Sources] is reserved for NOTE_SEARCH_DIR",
-                name
+                "Source name '{}' in {} is reserved for NOTE_SEARCH_DIR",
+                name, section
             ));
         }
         if sources.iter().any(|s| s.name == name) {
-            return Err(format!("Source '{}' is defined twice in [Sources]", name));
+            return Err(format!("Source '{}' is defined twice in the config file", name));
         }
         let expanded = match (dir.strip_prefix('~'), std::env::var("HOME")) {
             (Some(rest), Ok(home)) if rest.is_empty() || rest.starts_with('/') => home + rest,
@@ -117,7 +127,10 @@ fn parse_sources(config: &str) -> Result<Vec<Source>, String> {
                 dir, name
             ));
         }
-        sources.push(Source::new(name, expanded));
+        sources.push(Source {
+            code: section == "[Code]",
+            ..Source::new(name, expanded)
+        });
     }
     Ok(sources)
 }
@@ -155,6 +168,11 @@ pub fn for_input(input: &str, configured: &[Source]) -> Source {
         .unwrap_or_else(|| Source::notes(input))
 }
 
+/// SQL condition on `markdown_data` leaving out source code: `main.rs` is no
+/// note that others link to by name.
+pub const NOT_CODE_SQL: &str =
+    "(json_extract(header_fields, '$.type') IS NOT 'code' OR json_extract(header_fields, '$.language') IS NULL)";
+
 /// SQL condition restricting filename column `col` to notes from the named
 /// sources; always true when `sources` is empty (= all sources).
 pub fn filter_sql(col: &str, sources: &[String]) -> String {
@@ -190,6 +208,16 @@ mod tests {
         for bad in ["notes=/x", "a b=/x", "jira=relative/dir", "a=/x\na=/y"] {
             assert!(parse_sources(&format!("[Sources]\n{bad}\n")).is_err(), "{}", bad);
         }
+    }
+
+    #[test]
+    fn test_parse_code_sources() {
+        let config = "[Sources]\na=/a\n[Code]\nb=/b\n[Tags]\nc=/c\n";
+        assert_eq!(
+            parse_sources(config).unwrap(),
+            vec![Source::new("a", "/a"), Source::code("b", "/b")]
+        );
+        assert!(parse_sources("[Sources]\na=/a\n[Code]\na=/b\n").is_err());
     }
 
     #[test]
