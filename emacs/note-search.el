@@ -605,19 +605,23 @@ Interactively, choose the type."
     (unless (member "*all*" chosen)
       (delete-dups (delete "" chosen)))))
 
+(defun note-search--read-sources ()
+  "Ask for data sources.  Return their names, or nil for all."
+  (note-search--read-filter
+   "Search in sources (comma-separated): "
+   (or (mapcar (lambda (line) (car (split-string line "\t")))
+               (note-search--lines "sources"))
+       (user-error "No data sources found"))))
+
 ;;;###autoload
 (defun note-search-select-sources ()
   "Choose the data sources that searches cover; `*all*' for all of them.
 Separate several with commas.  Applies until changed; prompts show it."
   (interactive)
-  (let ((names (mapcar (lambda (line) (car (split-string line "\t")))
-                       (note-search--lines "sources"))))
-    (unless names (user-error "No data sources found"))
-    (setq note-search-sources
-          (note-search--read-filter "Search in sources (comma-separated): " names))
-    (message "Searching %s" (if note-search-sources
-                                (string-join note-search-sources ", ")
-                              "all sources"))))
+  (setq note-search-sources (note-search--read-sources))
+  (message "Searching %s" (if note-search-sources
+                              (string-join note-search-sources ", ")
+                            "all sources")))
 
 ;;;###autoload
 (defun note-search-select-types ()
@@ -636,18 +640,34 @@ commas.  Applies until changed; prompts show it."
 (defvar note-search--restart nil
   "Function that opens the current picker again, called with the input.")
 
+(defvar note-search--one-time nil
+  "Non-nil while a search uses sources chosen with a prefix argument.
+`note-search-sources' is then bound to them just for that search.")
+
+(defun note-search--leave-picker (function &rest args)
+  "Close the picker, then call FUNCTION with ARGS.
+Sources chosen for one search stay in effect for what FUNCTION opens."
+  (let ((one-time note-search--one-time)
+        (sources note-search-sources))
+    (run-at-time 0 nil (lambda ()
+                         (if one-time
+                             (let ((note-search--one-time t)
+                                   (note-search-sources sources))
+                               (apply function args))
+                           (apply function args))))
+    (abort-recursive-edit)))
+
 (defun note-search--change-filter (select)
   "Leave the picker, run SELECT and open the picker with the same input.
 Quitting SELECT keeps the filter."
   (let ((input (minibuffer-contents-no-properties))
         (restart note-search--restart))
-    (run-at-time 0 nil (lambda ()
-                         (condition-case err
-                             (funcall select)
-                           (quit nil)
-                           (user-error (message "%s" (error-message-string err))))
-                         (funcall restart input)))
-    (abort-recursive-edit)))
+    (note-search--leave-picker (lambda ()
+                                 (condition-case err
+                                     (funcall select)
+                                   (quit nil)
+                                   (user-error (message "%s" (error-message-string err))))
+                                 (funcall restart input)))))
 
 (defun note-search-picker-select-sources ()
   "Change the data sources from within a picker, keeping the input."
@@ -1100,8 +1120,7 @@ The preview jumps to the first match."
   "Leave the note picker and search segments with the same input."
   (interactive)
   (let ((query (note-search--segment-query (minibuffer-contents-no-properties))))
-    (run-at-time 0 nil #'note-search-segments query)
-    (abort-recursive-edit)))
+    (note-search--leave-picker #'note-search-segments query)))
 
 (defun note-search--note-query (query)
   "Turn a `note-search-segments' QUERY into note picker input.
@@ -1118,8 +1137,7 @@ The reverse of `note-search--segment-query'; `[[name]]' becomes `@name'."
   "Leave the segments picker and pick notes with the same input."
   (interactive)
   (let ((input (note-search--note-query (minibuffer-contents-no-properties))))
-    (run-at-time 0 nil #'note-search-open-note input)
-    (abort-recursive-edit)))
+    (note-search--leave-picker #'note-search-open-note input)))
 
 (defvar-keymap note-search-segments-map
   :doc "Minibuffer keys in `note-search-segments'."
@@ -1131,8 +1149,7 @@ The reverse of `note-search--segment-query'; `[[name]]' becomes `@name'."
   "Leave `note-search-list' and search segments with the same query."
   (interactive)
   (let ((query (minibuffer-contents-no-properties)))
-    (run-at-time 0 nil #'note-search-segments query)
-    (abort-recursive-edit)))
+    (note-search--leave-picker #'note-search-segments query)))
 
 (defvar-keymap note-search-list-map
   :doc "Minibuffer keys in `note-search-list'."
@@ -1247,7 +1264,7 @@ With SECTION non-nil, only from the heading above point to the next one."
 ;;;###autoload
 (defun note-search-similar (&optional section)
   "Show the notes closest in meaning to the current note, best first.
-With SECTION (interactively, the prefix argument), compare only the
+With SECTION (interactively, two \\[universal-argument]), compare only the
 heading section at point.  Each note is listed once, at its best
 matching section.  Needs EMBEDDING_MODEL, like `note_search similar'."
   (interactive "P")
@@ -1319,6 +1336,48 @@ matching section.  Needs EMBEDDING_MODEL, like `note_search similar'."
     ("Today" (note-search-search-today))
     ("This Week" (note-search-search-this-week))
     ("Last 4 Weeks" (note-search-search-last-4-weeks))))
+
+(defvar note-search--chosen-sources nil
+  "List of the sources just chosen with a prefix argument, or nil.
+Passes them from the interactive part of `note-search--ask-sources' to
+its body.")
+
+(defun note-search--ask-sources (command &rest args)
+  "Call the search COMMAND with ARGS.
+With \\[universal-argument], first ask for the data sources to search, just this once."
+  (interactive
+   (lambda (spec)
+     (setq note-search--chosen-sources nil)
+     (if (not (equal current-prefix-arg '(4)))
+         (advice-eval-interactive-spec spec)
+       ;; Before the command asks its own questions: they offer, for
+       ;; example, only the tags of these sources.
+       (let* ((note-search-sources (note-search--read-sources))
+              (note-search--one-time t)
+              (current-prefix-arg nil)
+              (args (advice-eval-interactive-spec spec)))
+         (setq note-search--chosen-sources (list note-search-sources))
+         args))))
+  (if note-search--chosen-sources
+      (let ((note-search-sources (car note-search--chosen-sources))
+            (note-search--one-time t)
+            (current-prefix-arg nil))
+        (setq note-search--chosen-sources nil)
+        (apply command args))
+    (apply command args)))
+
+;; Advice, as each command's own `interactive' form has to run with the
+;; chosen sources too.
+(dolist (command '(note-search-interactive-search note-search-interactive-todo
+                   note-search-repeat-search note-search-find-by-attributes
+                   note-search-backlink-search note-search-search-by-tag
+                   note-search-search-body note-search-live-search
+                   note-search-list note-search-segments note-search-open-note
+                   note-search-ranked-search note-search-similar
+                   note-search-search-backlinks note-search-references
+                   note-search-search-today note-search-search-this-week
+                   note-search-search-last-4-weeks note-search-search-recent))
+  (advice-add command :around #'note-search--ask-sources))
 
 ;;;###autoload
 (defun note-search-search-files ()
