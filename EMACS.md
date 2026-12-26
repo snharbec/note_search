@@ -52,7 +52,7 @@ These mirror the Neovim plugin's `<leader>n` keys.
 | `SPC n L` | `note-search-list` | All notes, newest first; narrow with `@link #tag word` (all must match). `C-M-i` completes `@note`, `#tag` and `[attr:value]`; `C-o` note actions; `C-s` switches to segments |
 | `SPC n S` | `note-search-segments` | Same for heading sections (segments); opens at the heading. `C-M-i` completes like `SPC n L`; `C-o` note actions (open in other window goes to the section); `C-s` switches to `note-search-open-note` |
 | `SPC n b`, `SPC n s m` | `note-search-ranked-search` | Sections that best match the selected text or, without a selection, a phrase you type (keywords, plus meaning with `EMBEDDING_MODEL`); for when you don't know the exact words |
-| `SPC n s S` | `note-search-similar` | Notes closest in meaning to the current note, best first (needs `EMBEDDING_MODEL`); `C-u` compares only the heading section at point |
+| `SPC n s S` | `note-search-similar` | Notes closest in meaning to the current note, best first (needs `EMBEDDING_MODEL`); `C-u C-u` compares only the heading section at point |
 | `SPC n s b` | `note-search-search-body` | Text in note bodies |
 | `SPC n s B` | `note-search-search-backlinks` | Notes linking to the `[[link]]` at point |
 | `SPC n s R` | `note-search-references` | Notes linking to the current note |
@@ -86,9 +86,14 @@ name that `@` cannot hold, such as one with spaces, is inserted as `[[name]]`.
 segments, best matches) until you change them again. Separate several choices with commas; `*all*`
 removes the limit. Prompts show what is active: `Note [jira; document, image]: `.
 
+With a prefix argument (`C-u`), a search first asks for the sources and searches those just this
+once; the selected sources stay as they are. That works for all commands above that search notes,
+sections or todos by content, attribute, tag, link or date. If evil uses `C-u` for scrolling
+(`evil-want-C-u-scroll`), bind another key to `universal-argument`, such as `SPC u`.
+
 In `note-search-open-note`, `note-search-list`, `note-search-segments` and
 `note-search-live-search`, `C-c s` (sources) and `C-c t` (types) change it without losing the
-input. To start with a limit, set `note-search-sources` or `note-search-result-types`.
+input; after `C-u` that changes only the current search. To start with a limit, set `note-search-sources` or `note-search-result-types`.
 
 The agenda, backlinks in the note, the info panel, link completion and commands that look for files
 (`note-search-find-...`) are not limited. Types need a `note_search` with the `--type` option.
