@@ -11,6 +11,8 @@ pub struct DatabaseService {
     pub database_path: String,
     /// Names of the data sources to search; empty means all.
     pub sources: Vec<String>,
+    /// Values of the `type` attribute to search; empty means all.
+    pub types: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -134,11 +136,17 @@ impl DatabaseService {
         DatabaseService {
             database_path: database_path.to_string(),
             sources: Vec::new(),
+            types: Vec::new(),
         }
     }
 
     pub fn with_sources(mut self, sources: &[String]) -> Self {
         self.sources = sources.to_vec();
+        self
+    }
+
+    pub fn with_types(mut self, types: &[String]) -> Self {
+        self.types = types.to_vec();
         self
     }
 
@@ -156,6 +164,7 @@ impl DatabaseService {
         QueryBuilder::new()
             .with_tag_aliases(crate::commands::mapping::MappingConfig::load().tag_aliases)
             .with_sources(&self.sources)
+            .with_types(&self.types)
     }
 
     /// Hybrid search: segments ranked by both keyword relevance (full-text

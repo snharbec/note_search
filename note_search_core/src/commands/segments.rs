@@ -18,7 +18,9 @@ pub fn handle_segments_search(args: &SegmentSearchArgs, database: &str, sources:
         criteria.base_path = note_dir;
     }
 
-    let database_service = DatabaseService::new(&criteria.database_path).with_sources(sources);
+    let database_service = DatabaseService::new(&criteria.database_path)
+        .with_sources(sources)
+        .with_types(&args.types);
 
     match with_relaxed_fallback(&criteria, |c| database_service.search_segments(c)) {
         Ok((results, relaxed)) => {

@@ -22,6 +22,25 @@ function M.setup(opts)
 	M.config = vim.tbl_deep_extend("force", M.config, opts or {})
 end
 
+local external_files = { pdf = true, docx = true, doc = true, xlsx = true, xlsm = true, xls = true, ods = true, eml = true, msg = true }
+for _, ext in ipairs({ "jpg", "jpeg", "png", "tif", "tiff", "heic", "webp" }) do
+	external_files[ext] = true
+end
+
+--- Open a search result: notes in the editor, documents and images (which
+--- are indexed too) in the application the system uses for them.
+function M.open_file(file)
+	if external_files[vim.fn.fnamemodify(file, ":e"):lower()] then
+		local _, err = vim.ui.open(file)
+		if err then
+			vim.notify(err, vim.log.levels.ERROR)
+		end
+		return false
+	end
+	vim.cmd("edit " .. vim.fn.fnameescape(file))
+	return true
+end
+
 --- Execute note_search command and return results
 --- Build the base command list for note_search
 local function build_cmd()
@@ -152,8 +171,7 @@ function M.search_notes(opts)
 		confirm = function(picker, item)
 			picker:close()
 			if item then
-				vim.cmd("edit " .. vim.fn.fnameescape(item.file))
-				if item.pos then
+				if M.open_file(item.file) and item.pos then
 					vim.api.nvim_win_set_cursor(0, { item.pos[1], item.pos[2] })
 				end
 			end
@@ -548,8 +566,7 @@ function M.live_search()
 		confirm = function(picker, item)
 			picker:close()
 			if item and item.file and item.file ~= "" then
-				vim.cmd("edit " .. vim.fn.fnameescape(item.file))
-				if item.pos then
+				if M.open_file(item.file) and item.pos then
 					vim.api.nvim_win_set_cursor(0, { item.pos[1], item.pos[2] })
 				end
 			end
@@ -612,8 +629,9 @@ function M.ranked_search(phrase)
 		confirm = function(picker, item)
 			picker:close()
 			if item then
-				vim.cmd("edit " .. vim.fn.fnameescape(item.file))
-				vim.api.nvim_win_set_cursor(0, { item.pos[1], item.pos[2] })
+				if M.open_file(item.file) then
+					vim.api.nvim_win_set_cursor(0, { item.pos[1], item.pos[2] })
+				end
 			end
 		end,
 	})
@@ -704,8 +722,7 @@ function M.search_todos(opts)
 		confirm = function(picker, item)
 			picker:close()
 			if item then
-				vim.cmd("edit " .. vim.fn.fnameescape(item.file))
-				if item.pos then
+				if M.open_file(item.file) and item.pos then
 					vim.api.nvim_win_set_cursor(0, { item.pos[1], item.pos[2] })
 				end
 			end

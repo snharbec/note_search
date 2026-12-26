@@ -1,9 +1,12 @@
+use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::commands::browser_history;
+use crate::commands::mapping::MappingConfig;
+use crate::document_parser;
 use crate::markdown_parser;
 use crate::sources::Source;
 
@@ -25,20 +28,20 @@ pub fn handle_import(
     let mut failed = false;
     for source in sources {
         println!(
-            "Importing markdown files from '{}' to database '{}'...",
+            "Importing files from '{}' to database '{}'...",
             source.dir.display(),
             db_path
         );
         match do_import_with_tracking(source, Path::new(db_path), &mut file_mtimes, progress) {
             Ok(count) => {
                 println!(
-                    "Successfully imported {} markdown files to database '{}'",
+                    "Successfully imported {} files to database '{}'",
                     count, db_path
                 );
             }
             Err(e) => {
                 eprintln!(
-                    "Error importing markdown files from source '{}': {}",
+                    "Error importing files from source '{}': {}",
                     source.name, e
                 );
                 failed = true;
@@ -164,7 +167,7 @@ fn require_any_source_dir(sources: &[Source]) {
     }
 }
 
-/// Imports a source's markdown files and tracks modification times
+/// Imports a source's markdown files and documents and tracks modification times
 /// Returns count of files that were newly imported or modified
 pub fn do_import_with_tracking(
     source: &Source,
@@ -189,13 +192,20 @@ pub fn do_import_with_tracking(
     }
 
     let mut files_to_import: Vec<(std::path::PathBuf, SystemTime)> = Vec::new();
+    let mut documents: Vec<std::path::PathBuf> = Vec::new();
 
     for entry in walkdir::WalkDir::new(&source.dir)
         .into_iter()
         .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file() && e.path().extension().is_some_and(|ext| ext == "md"))
+        .filter(|e| e.file_type().is_file())
     {
         let path = entry.path().to_path_buf();
+        if !path.extension().is_some_and(|ext| ext == "md") {
+            if document_parser::is_document(&path) && !in_hidden_dir(&path, &source.dir) {
+                documents.push(path);
+            }
+            continue;
+        }
         let current_mtime = fs::metadata(&path)?.modified()?;
 
         let should_import = match file_mtimes.get(&path) {
@@ -206,10 +216,6 @@ pub fn do_import_with_tracking(
         if should_import {
             files_to_import.push((path, current_mtime));
         }
-    }
-
-    if files_to_import.is_empty() {
-        return Ok(0);
     }
 
     let tx = conn.transaction()?;
@@ -244,6 +250,22 @@ pub fn do_import_with_tracking(
         }
     }
 
+    // After the notes: which documents have a converted note is read from
+    // the database.
+    let documents = documents_to_import(source, documents, file_mtimes, &mapping_config, &tx)?;
+    if let Some(bar) = &bar {
+        bar.inc_length(documents.len() as u64);
+    }
+    for (path, current_mtime) in documents {
+        let data = document_parser::parse_document(&path, source, &mapping_config)?;
+        markdown_parser::write_document_to_sqlite_with_conn(&data, &source.name, &tx)?;
+        file_mtimes.insert(path, current_mtime);
+        updated_count += 1;
+        if let Some(bar) = &bar {
+            bar.inc(1);
+        }
+    }
+
     if let Some(bar) = &bar {
         bar.finish_and_clear();
     }
@@ -251,6 +273,76 @@ pub fn do_import_with_tracking(
     tx.commit()?;
 
     Ok(updated_count)
+}
+
+/// Whether a directory between `root` and `path` is hidden, like `.git`.
+fn in_hidden_dir(path: &Path, root: &Path) -> bool {
+    path.parent()
+        .and_then(|dir| dir.strip_prefix(root).ok())
+        .is_some_and(|dir| {
+            dir.components()
+                .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+        })
+}
+
+/// The new or changed ones of `documents`. Those with a converted note next
+/// to them (its `source:` names the file) are left out, and removed from the
+/// database if they were imported before that note existed.
+fn documents_to_import(
+    source: &Source,
+    documents: Vec<PathBuf>,
+    file_mtimes: &mut HashMap<PathBuf, SystemTime>,
+    mapping_config: &MappingConfig,
+    conn: &rusqlite::Connection,
+) -> Result<Vec<(PathBuf, SystemTime)>, Box<dyn std::error::Error>> {
+    if documents.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // (directory, file name as stored in an attribute)
+    let mut converted: HashSet<(PathBuf, String)> = HashSet::new();
+    let mut imported: HashSet<String> = HashSet::new();
+    let source_attribute = format!("$.\"{}\"", mapping_config.get("source"));
+    let mut stmt = conn.prepare(
+        "SELECT filename, json_extract(header_fields, ?1) FROM markdown_data WHERE source = ?2",
+    )?;
+    let mut rows = stmt.query(rusqlite::params![source_attribute, source.name])?;
+    while let Some(row) = rows.next()? {
+        let filename: String = row.get(0)?;
+        if !filename.ends_with(".md") {
+            imported.insert(filename);
+        } else if let Ok(original) = row.get::<_, String>(1) {
+            let note = source.dir.join(&filename);
+            if let (Some(dir), Some(name)) = (note.parent(), Path::new(&original).file_name()) {
+                converted.insert((dir.to_path_buf(), name.to_string_lossy().to_string()));
+            }
+        }
+    }
+    drop(rows);
+
+    let mut changed = Vec::new();
+    for path in documents {
+        let dir = path.parent().unwrap_or(&source.dir).to_path_buf();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let name = markdown_parser::stored_attribute_value("source", &name);
+        if converted.contains(&(dir, name)) {
+            file_mtimes.remove(&path);
+            let relative = path.strip_prefix(&source.dir)?.to_string_lossy().to_string();
+            let filename = source.stored_filename(&relative);
+            if imported.contains(&filename) {
+                markdown_parser::delete_note_rows(conn, &filename)?;
+            }
+            continue;
+        }
+        // Gone since the directory was read.
+        let Ok(mtime) = fs::metadata(&path).and_then(|m| m.modified()) else {
+            continue;
+        };
+        if file_mtimes.get(&path) != Some(&mtime) {
+            changed.push((path, mtime));
+        }
+    }
+    Ok(changed)
 }
 
 #[cfg(test)]
@@ -294,6 +386,85 @@ mod tests {
             .unwrap();
         assert_eq!(do_import_with_tracking(&source, &db, &mut mtimes, false).unwrap(), 1);
         assert_eq!(note_count(&db), 2);
+    }
+
+    #[test]
+    fn test_documents_are_imported_updated_and_removed() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = dir.path().join("db.sqlite");
+        let files = dir.path().join("files");
+        fs::create_dir_all(files.join(".git")).unwrap();
+        fs::write(files.join("a.md"), "# A\n").unwrap();
+        fs::write(files.join(".git/hidden.png"), "x").unwrap();
+        // Not readable as a PDF: imported by name, the rest still is too.
+        fs::write(files.join("broken #1.pdf"), "x").unwrap();
+        fs::write(files.join("z.png"), "x").unwrap();
+        let source = Source::new("files", &files);
+        let mut mtimes = std::collections::HashMap::new();
+        let mut import = || do_import_with_tracking(&source, &db, &mut mtimes, false).unwrap();
+
+        assert_eq!(import(), 3);
+        assert_eq!(note_count(&db), 3);
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let tags: i64 = conn
+            .query_row("SELECT COUNT(*) FROM note_tags", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(tags, 0);
+        let source_name: String = conn
+            .query_row(
+                "SELECT source FROM markdown_data WHERE filename = ?1",
+                [files.join("z.png").to_string_lossy()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(source_name, "files");
+        // Unchanged, the broken one included.
+        assert_eq!(import(), 0);
+
+        fs::File::options()
+            .write(true)
+            .open(files.join("z.png"))
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH)
+            .unwrap();
+        assert_eq!(import(), 1);
+
+        fs::remove_file(files.join("z.png")).unwrap();
+        assert_eq!(import(), 0);
+        assert_eq!(note_count(&db), 2);
+    }
+
+    #[test]
+    fn test_document_with_converted_note_is_skipped() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = dir.path().join("db.sqlite");
+        let notes = dir.path().join("notes");
+        fs::create_dir_all(notes.join("other")).unwrap();
+        fs::write(notes.join("Prüfung.png"), "x").unwrap();
+        fs::write(notes.join("other/Prüfung.png"), "x").unwrap();
+        let source = Source::notes(&notes);
+        let mut mtimes = std::collections::HashMap::new();
+        let mut import = || do_import_with_tracking(&source, &db, &mut mtimes, false).unwrap();
+        let names = || -> Vec<String> {
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            let mut stmt = conn
+                .prepare("SELECT filename FROM markdown_data ORDER BY filename")
+                .unwrap();
+            let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+
+        assert_eq!(import(), 2);
+
+        // Only the file next to the note is dropped.
+        let note = "---\ntype: document\nsource: \"/elsewhere/Prüfung.png\"\n---\n\nText\n";
+        fs::write(notes.join("converted.md"), note).unwrap();
+        assert_eq!(import(), 1);
+        assert_eq!(names(), ["converted.md", "other/Prüfung.png"]);
+
+        fs::remove_file(notes.join("converted.md")).unwrap();
+        assert_eq!(import(), 1);
+        assert_eq!(names(), ["Prüfung.png", "other/Prüfung.png"]);
     }
 
     #[test]

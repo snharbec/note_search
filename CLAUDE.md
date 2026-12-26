@@ -118,6 +118,12 @@ expansion) and writes to SQLite (`write_markdown_data_to_sqlite_with_conn`,
 imports. `commands/mapping.rs` applies the INI-based attribute-name unification config
 (`~/.config/note_search/config`, or `NOTE_SEARCH_CONFIG`) during import.
 
+`document_parser.rs` turns PDF, Word, Excel, image (`image_metadata.rs`: IPTC/XMP/EXIF) and email
+files (`email_reader.rs`: `.eml`, `.msg`) into
+the same `MarkdownData`. Their text is not markdown, so it must not go through the tag/todo/link
+extraction; they are written with `write_document_to_sqlite_with_conn`. `do_import_with_tracking`
+imports them after the notes and skips files that a note next to them names in `source:`.
+
 ### Other integrations
 
 - `jira.rs` / `commands/jira.rs` — JIRA REST import (single issue or JQL query) as markdown with

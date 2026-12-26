@@ -133,6 +133,24 @@ impl QueryBuilder {
         self
     }
 
+    /// Only return results whose `type` attribute is one of `types` (empty =
+    /// all), spelled as `[type:x]` allows.
+    pub fn with_types(mut self, types: &[String]) -> Self {
+        if !types.is_empty() {
+            let values: Vec<String> = types
+                .iter()
+                .map(|t| normalize_attr_value(&stored_attribute_value("type", t.trim())))
+                .map(|t| self.param(Parameter::Text(t)))
+                .collect();
+            self.conditions.push(format!(
+                "EXISTS (SELECT 1 FROM json_each(m.header_fields, '$.type') WHERE {} IN ({}))",
+                attr_value_sql("json_each.value"),
+                values.join(", ")
+            ));
+        }
+        self
+    }
+
     /// Push a parameter and return its `?N` placeholder.
     fn param(&mut self, p: Parameter) -> String {
         self.parameters.push(p);
@@ -2123,6 +2141,44 @@ mod tests {
         assert_eq!(params("meeting"), vec!["meeting", "meetings"]);
         assert_eq!(params("Meetings"), vec!["meetings", "meeting"]);
         assert_eq!(params("other"), vec!["other"]);
+    }
+
+    #[test]
+    fn test_with_types_limits_every_search() -> Result<(), Box<dyn std::error::Error>> {
+        let temp_dir = TempDir::new()?;
+        let db_path = temp_dir.path().join("test.db");
+        for (name, kind) in [
+            ("a", serde_json::json!("Image")),
+            ("b", serde_json::json!(["jira", "Sub_task"])),
+            ("c", serde_json::json!("person")),
+            ("d", serde_json::Value::Null),
+        ] {
+            let mut n = note(&format!("{name}.md"), name, "tomato");
+            n.header.fields.insert("type".to_string(), kind);
+            write_markdown_data_to_sqlite(&n, &db_path)?;
+        }
+        let db = |types: &[&str]| {
+            let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
+            DatabaseService::new(db_path.to_str().unwrap()).with_types(&types)
+        };
+        // Combines with a query as well as with the plain filters.
+        for criteria in [
+            SearchCriteria { text: Some("tomato".to_string()), ..Default::default() },
+            SearchCriteria {
+                query_expr: Some(crate::query_parser::parse_query("tomato OR zzz")?),
+                ..Default::default()
+            },
+        ] {
+            let count = |types: &[&str]| db(types).search_notes(&criteria).unwrap().len();
+            assert_eq!(count(&[]), 4);
+            assert_eq!(count(&["image"]), 1);
+            assert_eq!(count(&["image", "sub task"]), 2);
+            assert_eq!(count(&["nothing"]), 0);
+            let segments = db(&["person"]).search_segments(&criteria)?;
+            assert_eq!(segments.len(), 1);
+            assert_eq!(segments[0].filename, "c.md");
+        }
+        Ok(())
     }
 
     #[test]
