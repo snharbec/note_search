@@ -748,7 +748,7 @@ You can set default values using environment variables:
 - `JIRA_CA_CERTIFICATE`: Path to a PEM bundle used to verify the JIRA server's host certificate (optional). Added as an additional root certificate.
 - `JIRA_HOST_CERTIFICATE`: Path to a PKCS#12 archive (`.p12`/`.pfx`) used as the client identity for mutual TLS (optional). Decrypted with `JIRA_HOST_CERTIFICATE_PASSWORD`.
 - `JIRA_HOST_CERTIFICATE_PASSWORD`: Password for the PKCS#12 archive specified by `JIRA_HOST_CERTIFICATE` (required when `JIRA_HOST_CERTIFICATE` is set)
-- `EMBEDDING_MODEL`: Name of the Ollama model used to compute segment embeddings on import (e.g. `nomic-embed-text`). If unset, no embeddings are generated. Long segments embedded by an older version (before chunking) are re-embedded on the next full `import`.
+- `EMBEDDING_MODEL`: Name of the Ollama model used to compute segment embeddings on import (e.g. `nomic-embed-text`). If unset, no embeddings are generated. Long segments embedded by an older version (before chunking) are re-embedded on the next full `import`. If Ollama can't be reached during an import, `import --watch` and `web --watch` add the missing embeddings at a later check; otherwise run `import` again.
 - `OLLAMA_HOST`: Base URL of the Ollama server used for embeddings and `--vision` PDF conversion (default `http://localhost:11434`).
 - `OLLAMA_VISION_MODEL`: Ollama vision-language model used by `convert --vision` / `reconvert --vision` (default `minicpm-v`).
 
