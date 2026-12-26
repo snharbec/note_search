@@ -126,6 +126,7 @@ fn watch_and_reimport(sources: &[Source], db_path: &str) {
                 eprintln!("web watch: import of '{}' failed: {}", source.name, e);
             }
         }
+        crate::commands::import::retry_missing_embeddings(db_path);
         std::thread::sleep(std::time::Duration::from_secs(60));
     }
 }

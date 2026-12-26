@@ -7,8 +7,10 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::commands::browser_history;
 use crate::commands::mapping::MappingConfig;
 use crate::document_parser;
+use crate::embeddings;
 use crate::markdown_parser;
 use crate::sources::Source;
+use rusqlite::OptionalExtension;
 
 pub fn handle_import(
     default_db: &str,
@@ -141,6 +143,7 @@ pub fn handle_watch_import(
                 }
             }
         }
+        retry_missing_embeddings(Path::new(db_path));
 
         if browser_history && last_browser_history.elapsed() >= browser_history_duration {
             println!("\nCreating browser history note...");
@@ -273,6 +276,58 @@ pub fn do_import_with_tracking(
     tx.commit()?;
 
     Ok(updated_count)
+}
+
+/// Compute the embeddings an earlier import couldn't get, e.g. because
+/// Ollama was unreachable. For watch loops: the files themselves are not
+/// imported again until they change.
+pub fn retry_missing_embeddings(db_path: &Path) {
+    if !embeddings::embeddings_enabled() {
+        return;
+    }
+    let filled = crate::commands::open_db_with_schema(db_path)
+        .and_then(|conn| Ok(fill_missing_embeddings(&conn, embeddings::embed_chunked)?));
+    match filled {
+        Ok(0) => {}
+        Ok(count) => println!("Added {} missing embeddings", count),
+        Err(e) => eprintln!("Error adding missing embeddings: {}", e),
+    }
+}
+
+/// Returns the number of embeddings added. Not one transaction, so other
+/// processes can write while `embed` is running.
+fn fill_missing_embeddings(
+    conn: &rusqlite::Connection,
+    embed: impl Fn(&str) -> Result<Vec<f32>, String>,
+) -> rusqlite::Result<usize> {
+    let ids: Vec<i64> = conn
+        .prepare("SELECT id FROM segments WHERE embedding IS NULL")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut count = 0;
+    for id in ids {
+        // Gone if its note was imported again in the meantime.
+        let Some(text) = conn
+            .query_row("SELECT text FROM segments WHERE id = ?1", [id], |row| {
+                row.get::<_, String>(0)
+            })
+            .optional()?
+        else {
+            continue;
+        };
+        match embed(&text) {
+            Ok(vector) => {
+                count += conn.execute(
+                    "UPDATE segments SET embedding = ?1 WHERE id = ?2",
+                    rusqlite::params![embeddings::embedding_to_bytes(&vector), id],
+                )?;
+            }
+            // Only this text fails, or the server is still down?
+            Err(_) if embed("test").is_ok() => {}
+            Err(_) => break,
+        }
+    }
+    Ok(count)
 }
 
 /// Whether a directory between `root` and `path` is hidden, like `.git`.
@@ -465,6 +520,48 @@ mod tests {
         fs::remove_file(notes.join("converted.md")).unwrap();
         assert_eq!(import(), 1);
         assert_eq!(names(), ["Prüfung.png", "other/Prüfung.png"]);
+    }
+
+    #[test]
+    fn test_missing_embeddings_are_filled() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        markdown_parser::init_database_schema(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO segments (filename, start_line, end_line, text, breadcrumb, embedding)
+             VALUES ('a.md', 1, 1, 'done', '', x'00'), ('a.md', 2, 2, 'bad', '', NULL),
+                    ('a.md', 3, 3, 'good', '', NULL);",
+        )
+        .unwrap();
+        let missing = || -> Vec<String> {
+            conn.prepare("SELECT text FROM segments WHERE embedding IS NULL")
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+
+        // Server down: gives up after the first text and the probe.
+        let calls = std::cell::Cell::new(0);
+        let down = |_: &str| {
+            calls.set(calls.get() + 1);
+            Err("unreachable".to_string())
+        };
+        assert_eq!(fill_missing_embeddings(&conn, down).unwrap(), 0);
+        assert_eq!(calls.get(), 2);
+        assert_eq!(missing(), ["bad", "good"]);
+
+        // One text that can't be embedded doesn't keep the others back.
+        let up = |text: &str| match text {
+            "bad" => Err("status 400".to_string()),
+            _ => Ok(vec![1.0]),
+        };
+        assert_eq!(fill_missing_embeddings(&conn, up).unwrap(), 1);
+        assert_eq!(missing(), ["bad"]);
+        let done: Vec<u8> = conn
+            .query_row("SELECT embedding FROM segments WHERE text = 'done'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(done, [0]);
     }
 
     #[test]
