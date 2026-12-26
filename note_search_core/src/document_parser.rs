@@ -31,7 +31,7 @@ pub(crate) type Metadata = HashMap<String, Vec<String>>;
 type Section = (String, String);
 
 /// Lowercase extension of `path`.
-fn extension(path: &Path) -> String {
+pub(crate) fn extension(path: &Path) -> String {
     path.extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
@@ -213,13 +213,13 @@ fn guarded<T: Default>(
 }
 
 /// Without control characters (form feeds, NULs, ...).
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
         .collect()
 }
 
-fn seconds(time: Option<SystemTime>) -> Option<u64> {
+pub(crate) fn seconds(time: Option<SystemTime>) -> Option<u64> {
     time?
         .duration_since(SystemTime::UNIX_EPOCH)
         .ok()

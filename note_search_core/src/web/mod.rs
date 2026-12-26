@@ -11,7 +11,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use crate::database_service::{DatabaseService, NoteResult, TodoResult};
 use crate::search_criteria::SearchCriteria;
-use crate::sources::{filter_sql, Source};
+use crate::sources::{filter_sql, Source, NOT_CODE_SQL};
 use crate::commands::backlinks::get_backlinks;
 use std::path::Path;
 
@@ -267,7 +267,7 @@ async fn graph_handler(
     let source_filter = filter_sql("filename", &db_service.sources);
     let mut notes_stmt = conn
         .prepare(&format!(
-            "SELECT filename, title, header_fields FROM markdown_data WHERE {source_filter}"
+            "SELECT filename, title, header_fields FROM markdown_data WHERE {NOT_CODE_SQL} AND {source_filter}"
         ))
         .map_err(db_error)?;
     let notes: Vec<(String, Option<String>, Option<String>)> = notes_stmt

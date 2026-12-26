@@ -810,8 +810,9 @@ note_search clear --source jira                      # remove jira from the data
 - Results from `notes` show paths relative to `NOTE_SEARCH_DIR`; results from other sources always show absolute paths, so equal file names don't clash.
 - Names may contain letters, digits, `-` and `_`. Directories must be absolute or start with `~/`, and must not lie inside one another.
 - In a source named `jira`, very short sections are left out of the segment index, as for a `jira/` folder in your notes.
+- For a directory with source code, use the `[Code]` section instead, see [Source Code](#source-code).
 - After removing a source from the config, its notes stay in the database until you run `clear --source <name>`. If a source's directory is missing (e.g. an unmounted disk), import reports an error and keeps its notes.
-- `import --watch` reads the config once at start; restart it after changing `[Sources]`.
+- `import --watch` reads the config once at start; restart it after changing `[Sources]` or `[Code]`.
 
 ### Attribute Mapping Configuration
 
@@ -967,6 +968,29 @@ in a page with an embedded `<style>` block. Without `--output`, the file is writ
 PDF export is not currently supported — there's no solid pure-Rust HTML-to-PDF renderer, so it
 would require shelling out to an external tool (e.g. headless Chrome). Pipe the HTML output
 through a tool like `wkhtmltopdf` or Chrome's `--headless --print-to-pdf` if you need PDF today.
+
+### Source Code
+
+Directories listed in the `[Code]` section of the config file are data sources for source code:
+
+```ini
+[Code]
+myproject=~/Sources/myproject
+```
+
+```bash
+note_search search "retry failed requests" --source myproject   # by text and meaning
+note_search segments --query "parse_config" --type code
+note_search notes --attributes language=rust --text tokio
+note_search similar "open the database" --type note,project     # leave code out
+```
+
+- Indexed are files of common programming languages plus HTML, CSS, SQL, TOML, YAML, Makefiles, Dockerfiles and Markdown. Documents, images and JSON files in these directories are not.
+- Files ignored by `.gitignore`, hidden files, minified files and files over 500 KB are left out.
+- Each file has the attributes `type` (`code`), `language` and `format` (the extension). Long files are split into sections, at top-level definitions where possible; results point at the line in the file.
+- Nothing in these files becomes a tag, todo or link, including in Markdown files. Code files are not offered as link targets (`list-names`) and don't appear in `orphans` or the web graph.
+- Embeddings are computed after the files are imported, so text search works before similarity search does. `import --watch` and `web --watch` spend up to two minutes at a time on them.
+- Searches cover code like every other source. Use `--source` or `--type` to include or leave it out.
 
 ### Documents and Images
 

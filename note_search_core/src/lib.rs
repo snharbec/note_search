@@ -1,4 +1,5 @@
 pub mod attribute_pair;
+mod code_parser;
 pub mod commands;
 pub mod converter;
 pub mod database_service;

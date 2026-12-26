@@ -5,6 +5,7 @@ use std::process;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::commands::browser_history;
+use crate::code_parser;
 use crate::commands::mapping::MappingConfig;
 use crate::document_parser;
 use crate::embeddings;
@@ -49,6 +50,9 @@ pub fn handle_import(
                 failed = true;
             }
         }
+    }
+    if sources.iter().any(|s| s.code) {
+        add_missing_embeddings(Path::new(db_path), None);
     }
     if failed {
         process::exit(1);
@@ -193,6 +197,9 @@ pub fn do_import_with_tracking(
     if removed > 0 {
         println!("Removed {} deleted notes from database", removed);
     }
+    if source.code {
+        return import_code(source, &mut conn, file_mtimes, progress);
+    }
 
     let mut files_to_import: Vec<(std::path::PathBuf, SystemTime)> = Vec::new();
     let mut documents: Vec<std::path::PathBuf> = Vec::new();
@@ -226,17 +233,7 @@ pub fn do_import_with_tracking(
     let mapping_config = crate::commands::mapping::MappingConfig::load();
     let jira_min_words = crate::commands::mapping::jira_segment_min_words();
 
-    let bar = if progress {
-        let bar = indicatif::ProgressBar::new(files_to_import.len() as u64);
-        bar.set_style(
-            indicatif::ProgressStyle::with_template("{percent}% [{bar:40}] {pos}/{len}")
-                .unwrap()
-                .progress_chars("=> "),
-        );
-        Some(bar)
-    } else {
-        None
-    };
+    let bar = progress.then(|| progress_bar(files_to_import.len()));
 
     for (path, current_mtime) in files_to_import {
         let data = markdown_parser::process_markdown_file_with_config(
@@ -278,15 +275,93 @@ pub fn do_import_with_tracking(
     Ok(updated_count)
 }
 
-/// Compute the embeddings an earlier import couldn't get, e.g. because
-/// Ollama was unreachable. For watch loops: the files themselves are not
-/// imported again until they change.
+fn progress_bar(length: usize) -> indicatif::ProgressBar {
+    let bar = indicatif::ProgressBar::new(length as u64);
+    bar.set_style(
+        indicatif::ProgressStyle::with_template("{percent}% [{bar:40}] {pos}/{len}")
+            .unwrap()
+            .progress_chars("=> "),
+    );
+    bar
+}
+
+/// The part of `do_import_with_tracking` for a source with code.
+fn import_code(
+    source: &Source,
+    conn: &mut rusqlite::Connection,
+    file_mtimes: &mut HashMap<PathBuf, SystemTime>,
+    progress: bool,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let files = code_parser::code_files(&source.dir);
+    let tx = conn.transaction()?;
+
+    // Still there, but e.g. added to .gitignore since the last import.
+    let current: HashSet<&PathBuf> = files.iter().collect();
+    let imported: Vec<String> = tx
+        .prepare("SELECT filename FROM markdown_data WHERE source = ?1")?
+        .query_map([&source.name], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for filename in imported {
+        let path = source.dir.join(&filename);
+        if !current.contains(&path) {
+            markdown_parser::delete_note_rows(&tx, &filename)?;
+            file_mtimes.remove(&path);
+        }
+    }
+
+    let mapping_config = MappingConfig::load();
+    let bar = progress.then(|| progress_bar(files.len()));
+    let mut count = 0;
+    for path in files {
+        if let Some(bar) = &bar {
+            bar.inc(1);
+        }
+        // Gone since the directory was read.
+        let Ok(mtime) = fs::metadata(&path).and_then(|m| m.modified()) else {
+            continue;
+        };
+        if file_mtimes.get(&path) == Some(&mtime) {
+            continue;
+        }
+        match code_parser::parse_code(&path, source, &mapping_config) {
+            Ok(Some(data)) => {
+                markdown_parser::write_code_to_sqlite_with_conn(&data, &source.name, &tx)?;
+                count += 1;
+            }
+            Ok(None) => markdown_parser::delete_note_rows(&tx, &path.to_string_lossy())?,
+            Err(e) => eprintln!("Warning: cannot read {}: {}", path.display(), e),
+        }
+        file_mtimes.insert(path, mtime);
+    }
+    if let Some(bar) = &bar {
+        bar.finish_and_clear();
+    }
+    tx.commit()?;
+    Ok(count)
+}
+
+/// Longest time a watch loop spends on embeddings before it looks for
+/// changed files again.
+const EMBEDDING_TIME: Duration = Duration::from_secs(120);
+
+/// Compute the embeddings an import left out: those of code, and any it
+/// couldn't get, e.g. because Ollama was unreachable. For watch loops: the
+/// files themselves are not imported again until they change.
 pub fn retry_missing_embeddings(db_path: &Path) {
+    add_missing_embeddings(db_path, Some(EMBEDDING_TIME));
+}
+
+/// Compute missing embeddings, for at most about `limit`.
+fn add_missing_embeddings(db_path: &Path, limit: Option<Duration>) {
     if !embeddings::embeddings_enabled() {
         return;
     }
+    if limit.is_none() {
+        println!("Computing embeddings of new sections...");
+    }
+    let deadline = limit.map(|limit| Instant::now() + limit);
     let filled = crate::commands::open_db_with_schema(db_path)
-        .and_then(|conn| Ok(fill_missing_embeddings(&conn, embeddings::embed_chunked)?));
+        .and_then(|conn| Ok(fill_missing_embeddings(&conn, deadline, embeddings::embed_chunked)?));
     match filled {
         Ok(0) => {}
         Ok(count) => println!("Added {} missing embeddings", count),
@@ -298,6 +373,7 @@ pub fn retry_missing_embeddings(db_path: &Path) {
 /// processes can write while `embed` is running.
 fn fill_missing_embeddings(
     conn: &rusqlite::Connection,
+    deadline: Option<Instant>,
     embed: impl Fn(&str) -> Result<Vec<f32>, String>,
 ) -> rusqlite::Result<usize> {
     let ids: Vec<i64> = conn
@@ -306,6 +382,9 @@ fn fill_missing_embeddings(
         .collect::<Result<_, _>>()?;
     let mut count = 0;
     for id in ids {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            break;
+        }
         // Gone if its note was imported again in the meantime.
         let Some(text) = conn
             .query_row("SELECT text FROM segments WHERE id = ?1", [id], |row| {
@@ -523,6 +602,37 @@ mod tests {
     }
 
     #[test]
+    fn test_code_source() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = dir.path().join("db.sqlite");
+        let repo = dir.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        fs::write(repo.join("main.rs"), "fn main() {}\n").unwrap();
+        fs::write(repo.join("gen.rs"), "fn gen() {}\n").unwrap();
+        fs::write(repo.join("logo.png"), "x").unwrap();
+        let source = Source::code("repo", &repo);
+        let mut mtimes = HashMap::new();
+        let mut import = || do_import_with_tracking(&source, &db, &mut mtimes, false).unwrap();
+
+        assert_eq!(import(), 2);
+        assert_eq!(import(), 0);
+        // No notes that others would link to.
+        assert!(crate::commands::list_names::get_note_names(&db, &[]).unwrap().is_empty());
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        assert!(crate::commands::orphans::find_orphans(&conn, &[], false).unwrap().is_empty());
+
+        // Ignored later: removed, and back once it is not ignored any more.
+        fs::write(repo.join(".gitignore"), "gen.rs\n").unwrap();
+        assert_eq!(import(), 0);
+        assert_eq!(note_count(&db), 1);
+        fs::remove_file(repo.join(".gitignore")).unwrap();
+        assert_eq!(import(), 1);
+        fs::remove_file(repo.join("main.rs")).unwrap();
+        assert_eq!(import(), 0);
+        assert_eq!(note_count(&db), 1);
+    }
+
+    #[test]
     fn test_missing_embeddings_are_filled() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         markdown_parser::init_database_schema(&conn).unwrap();
@@ -547,7 +657,7 @@ mod tests {
             calls.set(calls.get() + 1);
             Err("unreachable".to_string())
         };
-        assert_eq!(fill_missing_embeddings(&conn, down).unwrap(), 0);
+        assert_eq!(fill_missing_embeddings(&conn, None, down).unwrap(), 0);
         assert_eq!(calls.get(), 2);
         assert_eq!(missing(), ["bad", "good"]);
 
@@ -556,7 +666,8 @@ mod tests {
             "bad" => Err("status 400".to_string()),
             _ => Ok(vec![1.0]),
         };
-        assert_eq!(fill_missing_embeddings(&conn, up).unwrap(), 1);
+        assert_eq!(fill_missing_embeddings(&conn, Some(Instant::now()), up).unwrap(), 0);
+        assert_eq!(fill_missing_embeddings(&conn, None, up).unwrap(), 1);
         assert_eq!(missing(), ["bad"]);
         let done: Vec<u8> = conn
             .query_row("SELECT embedding FROM segments WHERE text = 'done'", [], |r| r.get(0))
