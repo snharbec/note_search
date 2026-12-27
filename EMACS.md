@@ -36,6 +36,7 @@ These mirror the Neovim plugin's `<leader>n` keys.
 
 | Key | Command | What it does |
 | --- | --- | --- |
+| `SPC n /` | `note-search-search` | The main search: type words, or select text first, and get the best matching sections as you type, grouped by note with the words highlighted. Any word counts, and with `EMBEDDING_MODEL` the meaning too. `C-o` note actions |
 | `SPC n t` | `note-search-daily` | Today's daily note |
 | `SPC n T` | `note-search-day-note` | Daily note for a date |
 | `SPC n n` | `note-search-open-note` | Pick a note, recently changed first. Each typed word must match (any order with orderless) the path, title, `#tag`, `@link` or a frontmatter field like `type:project`. The preview highlights the words. `C-o` (embark): `i` insert link, `o` open in other window, `b` backlinks. `C-s` toggles between this picker and `note-search-segments`, keeping the input. `C-M-i` completes `#tag`, `@note` and the value after `attr:` (`type:x` becomes `[type:x]`, `!x` becomes `-x`; attribute values must then be complete) |
@@ -91,7 +92,7 @@ once; the selected sources stay as they are. That works for all commands above t
 sections or todos by content, attribute, tag, link or date. If evil uses `C-u` for scrolling
 (`evil-want-C-u-scroll`), bind another key to `universal-argument`, such as `SPC u`.
 
-In `note-search-open-note`, `note-search-list`, `note-search-segments` and
+In `note-search-search`, `note-search-open-note`, `note-search-list`, `note-search-segments` and
 `note-search-live-search`, `C-c s` (sources) and `C-c t` (types) change it without losing the
 input; after `C-u` that changes only the current search. To start with a limit, set `note-search-sources` or `note-search-result-types`.
 
