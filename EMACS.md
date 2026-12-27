@@ -88,12 +88,12 @@ name that `@` cannot hold, such as one with spaces, is inserted as `[[name]]`.
 | Filter | Limits the results to |
 | --- | --- |
 | `#tag` | sections with the tag |
-| `@note`, `[[my note]]` | sections that link to the note |
+| `@note`, `@my_note` | sections that link to the note; `_` also stands for a space (or write `[[my note]]`) |
 | `in:jira`, `in:notes,jira` | these data sources, instead of the selected ones |
 | `type:meeting`, `type:mail,document` | these types, instead of the selected ones |
 
-All filters must match. Without other words they list the matching notes, newest first. `C-M-i`
-completes the values (with Corfu the popup appears on its own). `C-c ?` shows or hides a help
+All filters must match. Without other words they list the matching notes, newest first. `TAB`
+completes the values. `C-c ?` shows or hides a help
 window with the syntax, the keys and your sources and types. Selected text is searched as plain
 words: `#`, `@` and `[[ ]]` in it do not become filters.
 

@@ -1387,7 +1387,7 @@ SEARCH
 FILTERS  (anywhere in the input, all must match)
   #tag             has the tag
   @note            links to the note
-  [[my note]]      same, for names with spaces
+  @my_note         _ also stands for a space
   in:jira          only this source
   type:meeting     only this type
   in:notes,jira    one of several, also for type:
@@ -1403,7 +1403,7 @@ TYPES
   %s
 
 KEYS
-  C-M-i  complete a #tag, @note, in: or type:
+  \\[note-search-search-complete]  complete a #tag, @note, in: or type:
   \\[note-search-picker-select-sources]  change the sources
   \\[note-search-picker-select-types]  change the types
   \\[embark-act]  actions: insert link, open in other
@@ -1428,6 +1428,7 @@ EXAMPLES
 (defvar-keymap note-search-search-map
   :doc "Minibuffer keys in `note-search-search'."
   :parent note-search-filter-map
+  "TAB" #'note-search-search-complete
   "C-o" #'embark-act
   "C-c ?" #'note-search-search-help)
 
@@ -2296,7 +2297,8 @@ wrap it on first use."
     (when-let* ((split (cdr (assq 'consult--split completion-styles-alist))))
       (let ((styles (default-value 'completion-styles))
             (ours '(note-search--names-table note-search--tags-table
-                    note-search--values-table note-search--sources-table)))
+                    note-search--values-table note-search--sources-table
+                    note-search--search-names-table note-search--search-tags-table)))
         (setq-local completion-styles-alist
                     (cons (list 'consult--split
                                 (lambda (str table pred point)
@@ -2326,6 +2328,32 @@ A note name that `@' cannot hold (e.g. with spaces) becomes [[name]]."
                 names))
    string pred))
 
+(defun note-search--underscored (names)
+  "NAMES with spaces as underscores, which note_search treats as the same."
+  (delete-dups (mapcar (lambda (name) (string-replace " " "_" name)) names)))
+
+(defun note-search--search-names-table (string pred action)
+  "Like `note-search--names-table', with underscores instead of spaces.
+A name with a comma, which separates names, is left out."
+  (if (eq action 'metadata)
+      (note-search--names-table string pred action)
+    (complete-with-action
+     action (seq-remove (lambda (name) (string-search "," name))
+                        (note-search--underscored note-search--names-cache))
+     string pred)))
+
+(defun note-search--search-tags-table (string pred action)
+  "Like `note-search--tags-table', with underscores instead of spaces."
+  (note-search--tags-table "" nil 'metadata) ; fills the cache
+  (complete-with-action action (note-search--underscored note-search--query-tags) string pred))
+
+(defun note-search-search-complete ()
+  "Complete the #tag, @note, in:source or type:type before point."
+  (interactive)
+  (if (note-search--search-capf)
+      (completion-at-point)
+    (minibuffer-message "Completes #tag, @note, in:source and type:type")))
+
 (defun note-search--search-capf ()
   "Complete @note, #tag, in:source and type:type in a `note-search-search' input.
 Tags and types are those of the sources that the input searches."
@@ -2340,16 +2368,25 @@ Tags and types are those of the sources that the input searches."
             note-search--query-tags nil
             note-search--query-values (seq-filter (lambda (entry) (eq (car entry) 'sources))
                                                   note-search--query-values)))
-    (let ((capf (if (string-match "\\(?:\\`\\|\\s-\\)\\(in\\|type\\):\\(?:\\S-*,\\)?\\([^,[:space:]]*\\)\\'"
-                                  input)
-                    (let ((beg (- (point) (length (match-string 2 input))))
-                          (in (equal (match-string 1 input) "in")))
-                      (when (minibufferp) (note-search--query-styles))
-                      (setq note-search--values-attr "type")
-                      (list beg (point)
-                            (if in #'note-search--sources-table #'note-search--values-table)
-                            :annotation-function (lambda (_) (if in " source" " type"))))
-                  (note-search--at-tag-capf))))
+    (let ((capf
+           (when (string-match "\\(?:\\`\\|\\s-\\)\\([#@]\\|in:\\|type:\\)\\(?:\\S-*,\\)?\\([^,[:space:]]*\\)\\'"
+                               input)
+             (let ((beg (- (point) (length (match-string 2 input))))
+                   (kind (match-string 1 input)))
+               (when (minibufferp) (note-search--query-styles))
+               (when (and (equal kind "@") (not note-search--names-cache))
+                 (note-search-refresh-names)
+                 (with-timeout (2)
+                   (while (process-live-p note-search--names-process)
+                     (accept-process-output note-search--names-process 0.05))))
+               (setq note-search--values-attr "type")
+               (pcase-let ((`(,table ,label)
+                            (pcase (downcase kind)
+                              ("#" '(note-search--search-tags-table " tag"))
+                              ("@" '(note-search--search-names-table " note"))
+                              ("in:" '(note-search--sources-table " source"))
+                              (_ '(note-search--values-table " type")))))
+                 (list beg (point) table :annotation-function (lambda (_) label)))))))
       ;; Fill the cache now, while `note-search-sources' is bound.
       (when capf (all-completions "" (nth 2 capf)))
       capf)))
