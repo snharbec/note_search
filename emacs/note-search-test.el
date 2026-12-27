@@ -38,11 +38,10 @@
 (ert-deftest note-search-test-list-candidate ()
   (let ((note-search-notes-directory "/n"))
     (let ((cand (note-search--list-candidate "2026-08-14 11:32\tFahrrad\t/n/project/fahrrad.md")))
-      (should (equal (substring-no-properties cand) "2026-08-14 11:32  Fahrrad"))
+      (should (string-match-p "\\`2026-08-14 11:32  Fahrrad +project\\'" cand))
       (should (equal (get-text-property 0 'note-search-loc cand) '("/n/project/fahrrad.md" . 1))))
-    (should (equal (substring-no-properties
-                    (note-search--list-candidate "2026-08-14 11:32\t\t/n/a/b.md"))
-                   "2026-08-14 11:32  a/b.md"))
+    (should (string-match-p "\\`2026-08-14 11:32  b +a\\'"
+                            (note-search--list-candidate "2026-08-14 11:32\t\t/n/a/b.md")))
     (should-not (note-search--list-candidate "No matching notes found."))))
 
 (ert-deftest note-search-test-segment-args ()
@@ -93,24 +92,23 @@
 
 (ert-deftest note-search-test-search-candidate ()
   (let* ((words (note-search--highlight-regexps "ssh key"))
-         (cand (note-search--search-candidate
-                "0.0320  73\t/n/it/Mac.md\tit/Mac.md > SSH Macos\t## How it works /  / Use the KEY / now" words))
+         (match (note-search--search-candidate
+                 "0.0320  73\t/n/it/Mac.md\tit/Mac.md > SSH Setup\t## How it works /  / Use the **KEY** / now" words))
+         (row (note-search--search-row match t))
          (issue (note-search--search-candidate
-                 "0.0299  5\t/j/ENG-1.md\tjira/ENG-1.md > ENG-1 - Broken login > Comments\t### Bob / hi" nil))
+                 "0.0299  5\t/j/ENG-1.md\tjira/ENG-1.md > ENG-1 - Broken login > Comments\t### [[Bob]] writes on [[2024-01-02]] at 10:00:00+0000 / hi" nil))
          (top (note-search--search-candidate
                "0.0299  1\t/j/ENG-1.md\tjira/ENG-1.md\t# ENG-1 - Broken login / text" nil)))
-    (should (equal (substring-no-properties cand) "SSH Macos > How it works  Use the KEY  now"))
-    (should (equal (get-text-property 0 'note-search-loc cand) '("/n/it/Mac.md" . 73)))
-    (should (equal (substring-no-properties (get-text-property 0 'note-search-title cand))
-                   "Mac  (it)"))
+    (should (string-prefix-p "Mac  SSH Setup > How it works  Use the KEY now " row))
+    (should (equal (get-text-property 0 'note-search-loc row) '("/n/it/Mac.md" . 73)))
     (dolist (word '("SSH" "KEY"))
       (should (memq 'consult-highlight-match
-                    (ensure-list (get-text-property (string-search word cand) 'face cand)))))
-    ;; The summary of an issue is part of the title, not of each result.
-    (should (equal (substring-no-properties issue) "Comments > Bob  hi"))
-    (dolist (cand (list issue top))
-      (should (equal (substring-no-properties (get-text-property 0 'note-search-title cand))
-                     "ENG-1 - Broken login  (jira)"))))
+                    (ensure-list (get-text-property (string-search word row) 'face row)))))
+    (should (string-prefix-p "    SSH Setup > " (note-search--search-row match nil)))
+    ;; The summary of an issue is its title, and not repeated.
+    (should (string-prefix-p "ENG-1 - Broken login  Bob, 2024-01-02  hi "
+                             (note-search--search-row issue t)))
+    (should (string-prefix-p "ENG-1 - Broken login  text " (note-search--search-row top t))))
   (should-not (note-search--search-candidate "No matching segments found." nil)))
 
 (ert-deftest note-search-test-search-transform ()
@@ -126,14 +124,15 @@
     (funcall step [indicator finished])
     (should (equal (car sent) [indicator finished]))
     ;; Matches of a note are together, in the order of the best ones.
-    (should (equal (mapcar #'substring-no-properties (cadr sent))
-                   '("a  One  x" "    Two  z" "b  Only  y")))
+    (should (equal (mapcar (lambda (row) (replace-regexp-in-string " \\{5,\\}" "|" (string-trim-right row)))
+                           (cadr sent))
+                   '("a  One  x|/n" "    Two  z" "b  Only  y|/n")))
     (should (equal (mapcar (lambda (cand) (get-text-property 0 'note-search-loc cand)) (cadr sent))
                    '(("/n/a.md" . 1) ("/n/a.md" . 9) ("/n/b.md" . 5))))
     ;; A list of notes stays as it is.
     (funcall step '("2026-01-01 10:00\tT\t/n/a.md" "2026-01-01 09:00\tU\t/n/b.md"))
     (funcall step [indicator finished])
-    (should (equal (mapcar #'substring-no-properties (cadr sent))
+    (should (equal (mapcar (lambda (row) (substring row 0 19)) (cadr sent))
                    '("2026-01-01 10:00  T" "2026-01-01 09:00  U")))))
 
 (ert-deftest note-search-test-parse-search ()
@@ -208,10 +207,13 @@
     (should-not (get-buffer note-search--help-buffer))))
 
 (ert-deftest note-search-test-snippet ()
-  (should (equal (note-search--snippet "short text" '("nothing")) "short text"))
-  (let ((text (concat (make-string 500 ?x) " needle in it")))
-    (should (string-match-p "\\`…x+ needle in it\\'" (note-search--snippet text '("Needle"))))
-    (should (= (length (note-search--snippet text nil)) 200))))
+  (should (equal (note-search--snippet "short text" '("nothing") 50) "short text"))
+  (should (equal (note-search--snippet "a long text without it" '("nothing") 12) "a long text…"))
+  (let ((text (concat (mapconcat #'identity (make-list 60 "filler") " ") " the needle is in it")))
+    (dolist (width '(20 40 100))
+      (let ((snippet (note-search--snippet text '("Needle") width)))
+        (should (string-match-p "\\`….*needle" snippet))
+        (should (<= (string-width snippet) width))))))
 
 (ert-deftest note-search-test-search-uses-region ()
   (let (initial)
@@ -269,14 +271,55 @@
     (should (equal (cadr args) " - [ ] starts with a dash"))
     (should (member "--source" args))))
 
+(ert-deftest note-search-test-display-title ()
+  (note-search-test--with-notes
+    (let ((issue (expand-file-name "jira/ENG-1.md" dir)))
+      (note-search-test--write issue "---\ntype: jira\n---\n\n# ENG-1 - Broken login\n\n# Other\n")
+      (should (equal (note-search--display-title issue "jira/ENG-1") "ENG-1 - Broken login"))
+      (should (equal (note-search--display-title issue "Login") "ENG-1 Login"))
+      (should (equal (note-search--display-title "/none/ENG-2.md" "jira/ENG-2") "ENG-2")))
+    (pcase-dolist (`(,file ,title ,shown)
+                   '(("/n/p/Meeting-2026-07-01-test_cases.md" "p/Meeting-2026-07-01-test_cases"
+                      "Meeting 2026-07-01 test cases")
+                     ("/n/p/2024-03-04 Weekly.md" "p/2024-03-04 Weekly" "2024-03-04 Weekly")
+                     ("/n/p/bernd-otto_wolf.md" "" "bernd-otto wolf")
+                     ("/n/p/a.md" "My title" "My title")
+                     ("/n/p/my_file.rs" "p/my_file.rs" "my_file.rs")))
+      (should (equal (note-search--display-title file title) shown)))))
+
+(ert-deftest note-search-test-plain ()
+  (should (equal (note-search--plain
+                  "[[markus greil]] writes on [[2024-04-25]] at 10:26:27+0000")
+                 "markus greil, 2024-04-25"))
+  (should (equal (note-search--plain
+                  "**Bold** `x_y`  {noformat}a{noformat} [~har] [text](http://u) [[n|alias]] - [ ] todo %% c %%")
+                 "Bold x_y a @har text alias - [ ] todo")))
+
+(ert-deftest note-search-test-folder-and-row ()
+  (let ((note-search-notes-directory "/d/notes"))
+    (should (equal (note-search--folder "/d/notes/a/b/c.md") "a/b"))
+    (should (equal (note-search--folder "/d/notes/c.md") ""))
+    (should (equal (note-search--folder "/d/jira/x.md") "jira"))
+    (should (equal (note-search--folder "/s/mono/src/x.c") "/s/mono/src"))
+    (let ((row (note-search--row (make-string 500 ?x) "/d/jira/x.md")))
+      (should (= (string-width row) (note-search--row-width)))
+      (should (string-suffix-p "x…  jira" row))))
+  (should (equal (note-search--fit "abcdef" 4 t) "…def"))
+  (should (equal (note-search--fit "ab" 4) "ab  ")))
+
 (ert-deftest note-search-test-note-candidate ()
   (let* ((note-search-notes-directory "/n")
          (cand (note-search--note-candidate
-                "/n/project/tse/m.md\tVisit\t[\"Meeting\"]\t[\"tse\",\"[[tse]]\",\"harald stürmer\"]\t{\"type\":\"meeting\",\"people\":[\"Bernd M.md\"],\"updated\":\"x\",\"aliases\":null}")))
-    (should (equal (substring-no-properties cand)
-                   "project/tse/m.md  Visit  #meeting @tse @harald_stürmer type:meeting people:bernd_m"))
-    (should (equal (note-search--note-file cand) "/n/project/tse/m.md"))
-    (should (equal (note-search--note-file (substring-no-properties cand)) "/n/project/tse/m.md")))
+                "2026-08-14 11:32\t/n/project/tse/m.md\tVisit\t[\"Meeting\"]\t[\"tse\",\"[[tse]]\",\"harald stürmer\"]\t{\"type\":\"meeting\",\"people\":[\"Bernd M.md\"],\"updated\":\"x\",\"aliases\":null}")))
+    (should (string-match-p "\\`Visit +meeting +project/tse/m.md  Visit  #meeting @tse @harald_stürmer type:meeting people:bernd_m\\'"
+                            cand))
+    ;; Only title and type are visible.
+    (should (equal (split-string (substring cand 0 (text-property-any 0 (length cand) 'invisible t cand)))
+                   '("Visit" "meeting")))
+    (should (equal (note-search--note-matched-keys cand "visit @har !x type:me bernd m.md")
+                   "@harald_stürmer people:bernd_m"))
+    (should (string-match-p "project/tse +2026-08-14\\'" (note-search--note-annotate cand)))
+    (should (equal (note-search--note-file cand) "/n/project/tse/m.md")))
   (should-not (note-search--note-candidate "No matching notes found.")))
 
 (ert-deftest note-search-test-highlight-regexps ()
@@ -300,10 +343,10 @@
                (lambda (&rest _)
                  (push (list note-search-sources note-search-result-types) calls)
                  (if (equal note-search-sources '("jira"))
-                     '("/j/1.md\tLogin\t[]\t[]\t{\"type\":\"Bug\"}"
-                       "/j/2.md\tLogin\t[]\t[]\t{\"type\":\"Story\"}"
-                       "/j/3.md\tLogin\t[]\t[]\t{\"type\":\"Epic\"}")
-                   '("/n/a.md\tA\t[\"tse\"]\t[]\t{}")))))
+                     '("2026-01-01 10:00\t/j/1.md\tLogin\t[]\t[]\t{\"type\":\"Bug\"}"
+                       "2026-01-01 10:00\t/j/2.md\tLogin\t[]\t[]\t{\"type\":\"Story\"}"
+                       "2026-01-01 10:00\t/j/3.md\tLogin\t[]\t[]\t{\"type\":\"Epic\"}")
+                   '("2026-01-01 10:00\t/n/a.md\tA\t[\"tse\"]\t[]\t{}")))))
       (let* ((minibuffer-completion-table #'note-search--note-table)
              (find (lambda (input)
                      (let ((all (let ((completion-styles '(substring)))
@@ -902,12 +945,13 @@
               ((symbol-function 'note-search--pick) #'ignore))
       (dolist (command '(note-search-search-by-tag note-search-ranked-search
                          note-search-search-today))
-        ;; With C-u everything the command runs uses the chosen source.
-        (setq calls nil)
-        (let ((current-prefix-arg '(4))) (call-interactively command))
-        (should calls)
-        (dolist (call calls)
-          (should (equal (cadr (member "--source" call)) "jira")))
+        ;; With a prefix everything the command runs uses the chosen source.
+        (dolist (arg '((4) 4 1))
+          (setq calls nil)
+          (let ((current-prefix-arg arg)) (call-interactively command))
+          (should calls)
+          (dolist (call calls)
+            (should (equal (cadr (member "--source" call)) "jira"))))
         ;; The default is unchanged, and used without C-u and from Lisp.
         (should (equal note-search-sources '("notes")))
         (setq calls nil)
@@ -938,12 +982,15 @@
       (with-temp-buffer
         (setq buffer-file-name "/n/a.md")
         (let ((note-search-sources '("notes")))
-          (dolist (arg '(nil (4) (16)))
+          (pcase-dolist (`(,command . ,arg)
+                         '((note-search-similar) (note-search-similar . 4) (note-search-similar 16)
+                           (note-search-similar-section) (note-search-similar-section . 4)))
             (let ((current-prefix-arg arg))
-              (ignore-errors (call-interactively #'note-search-similar)))))
+              (ignore-errors (call-interactively command)))))
         (setq buffer-file-name nil)))
     (should (equal (nreverse sections)
-                   '((nil ("notes")) (nil ("jira")) (t ("notes")))))))
+                   '((nil ("notes")) (nil ("jira")) (nil ("jira"))
+                     (t ("notes")) (t ("jira")))))))
 
 (ert-deftest note-search-test-one-time-sources-survive-picker-change ()
   (cl-letf* ((later nil) (seen nil)
