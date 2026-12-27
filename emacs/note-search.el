@@ -845,6 +845,89 @@ INITIAL is the starting input.  \\<note-search-filter-map>\\[note-search-picker-
     (when-let* ((loc (and cand (get-text-property 0 'note-search-loc cand))))
       (note-search--visit loc))))
 
+;;;; Rows of the result lists
+
+(defvar note-search--headings (make-hash-table :test #'equal)
+  "File to (MODIFIED . HEADING), for `note-search--first-heading'.")
+
+(defun note-search--first-heading (file)
+  "The first level 1 heading near the start of FILE, or nil.  Cached."
+  (when-let* ((modified (file-attribute-modification-time (file-attributes file))))
+    (let ((cached (gethash file note-search--headings)))
+      (unless (equal (car cached) modified)
+        (setq cached (cons modified
+                           (with-temp-buffer
+                             (insert-file-contents file nil 0 3000)
+                             (when (re-search-forward "^# +\\(.*[^ \n]\\)" nil t)
+                               (match-string 1)))))
+        (puthash file cached note-search--headings))
+      (cdr cached))))
+
+(defun note-search--display-title (file &optional title)
+  "A readable title for FILE, whose title in the database is TITLE.
+Without a title of its own, that is the path.  A JIRA issue then gets the
+heading with its summary, other notes their name without `_'."
+  (let* ((name (note-search--note-name file))
+         (own (and title (not (string-blank-p title))
+                   (not (equal (file-name-nondirectory title) name))
+                   (string-trim title)))
+         (issue (let (case-fold-search) (string-match-p "\\`[A-Z][A-Z0-9]*-[0-9]+\\'" name)))
+         (heading (and issue (not own) (ignore-errors (note-search--first-heading file)))))
+    (cond
+     (issue (let ((text (or own heading)))
+              (cond ((null text) name)
+                    ((string-prefix-p name text t) text)
+                    (t (concat name " " text)))))
+     (own)
+     ((equal name (file-name-nondirectory file)) name) ; not a note
+     (t (string-trim
+         (replace-regexp-in-string
+          "[- ]?\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)[- ]?" " \\1 "
+          (string-replace "_" " " name)))))))
+
+(defun note-search--folder (file)
+  "The folder of FILE to show: relative to the notes, or next to them."
+  (let* ((dir (directory-file-name (file-name-directory file)))
+         (notes (directory-file-name (note-search-notes-dir)))
+         (rel (file-relative-name dir notes)))
+    (cond ((equal rel ".") "")
+          ((not (string-prefix-p ".." rel)) rel)
+          ((string-prefix-p "../.." rel) (abbreviate-file-name dir))
+          (t (substring rel 3)))))
+
+(defun note-search--fit (string width &optional tail)
+  "STRING cut or padded to WIDTH columns.  With TAIL, keep its end when cutting."
+  (if (and tail (> (string-width string) width))
+      (concat "…" (truncate-string-to-width string (string-width string)
+                                            (- (string-width string) width -1)))
+    (truncate-string-to-width string width nil ?\s "…")))
+
+(defun note-search--row-width ()
+  "Columns a result row can use."
+  (- (window-width (minibuffer-window)) 3))
+
+(defun note-search--row (text file)
+  "TEXT, cut if needed, with the folder of FILE at the right edge."
+  (let* ((folder (note-search--folder file))
+         (folder (if (> (string-width folder) 24) (note-search--fit folder 24 t) folder)))
+    (concat (note-search--fit text (- (note-search--row-width) (string-width folder) 2))
+            "  " (propertize folder 'face 'shadow))))
+
+(defun note-search--plain (text)
+  "Markdown or JIRA TEXT without the markup, on one line."
+  (pcase-dolist (`(,re . ,new)
+                 '(("%%.*?%%" . "")
+                   ("\\[\\[\\(?:[^]|]*|\\)?\\([^]]*\\)]]" . "\\1")
+                   ("!?\\[\\([^][]*\\)](\\([^()]*\\))" . "\\1")
+                   ("\\(\\S-.*?\\) writes on \\([0-9]\\{4\\}-[0-9-]+\\) at [0-9:+]+" . "\\1, \\2")
+                   ("{\\(?:noformat\\|code\\|color\\|quote\\|panel\\)[^}]*}" . "")
+                   ("\\[~\\([^]]+\\)]" . "@\\1")
+                   ("\\*\\*\\|```\\|~~~\\|`" . "")
+                   ("\\[\\^\\([^]]+\\)]" . "\\1")
+                   ("[ \t]+" . " ")))
+    (setq text (replace-regexp-in-string re new text)))
+  (string-trim text))
+
 (defun note-search--list-args (input)
   "note_search arguments for `note-search-list' with query INPUT."
   (append '("notes" "--absolute-path" "--sort" "modified"
@@ -857,10 +940,8 @@ INITIAL is the starting input.  \\<note-search-filter-map>\\[note-search-picker-
     (let ((updated (match-string 1 line))
           (title (match-string 2 line))
           (file (match-string 3 line)))
-      (propertize (format "%-16s  %s" updated
-                          (if (string-blank-p title)
-                              (file-relative-name file (note-search-notes-dir))
-                            title))
+      (propertize (note-search--row
+                   (format "%-16s  %s" updated (note-search--display-title file title)) file)
                   'note-search-loc (cons file 1)))))
 
 (defun note-search--segment-args (input)
@@ -1019,28 +1100,78 @@ Spaces in a key become `_', so each key is one orderless word."
             (push (format "%s:%s" name (funcall key v)) keys)))))
     (string-join (delete-dups (nreverse keys)) " ")))
 
+(defconst note-search--type-width 9 "Width of the type column in the note picker.")
+
+(defun note-search--note-title-width ()
+  "Width of the title column in the note picker."
+  ;; Next to it: type, folder (24) and date (10), with two spaces between them.
+  (min 80 (max 25 (- (note-search--row-width) note-search--type-width 24 10 6))))
+
 (defun note-search--note-candidate (line)
-  "Turn a \"FILE<TAB>TITLE<TAB>TAGS<TAB>LINKS<TAB>FIELDS\" LINE into a candidate.
-The candidate shows the note path and title, then its search keys."
-  (when (string-match "\\`\\([^\t]+\\)\t\\([^\t]*\\)\t\\([^\t]*\\)\t\\([^\t]*\\)\t\\(.*\\)\\'" line)
-    (let* ((file (match-string 1 line))
-           (title (match-string 2 line))
-           (rel (file-relative-name file (note-search-notes-dir)))
-           (keys (ignore-errors (note-search--note-keys (match-string 3 line)
-                                                        (match-string 4 line)
-                                                        (match-string 5 line)))))
-      (propertize (concat rel
-                          (unless (or (string-blank-p title)
-                                      (string= title (file-name-sans-extension rel)))
-                            (concat "  " title))
-                          (unless (string-empty-p (or keys ""))
-                            (concat "  " (propertize keys 'face 'shadow))))
-                  'note-search-loc (cons file 1)))))
+  "Turn LINE into a candidate, or nil.
+LINE is \"UPDATED<TAB>FILE<TAB>TITLE<TAB>TAGS<TAB>LINKS<TAB>FIELDS\".
+The candidate shows title and type.  The path, the whole title and the search
+keys follow invisibly, so that they match."
+  (when (string-match "\\`\\([^\t]*\\)\t\\([^\t]+\\)\t\\([^\t]*\\)\t\\([^\t]*\\)\t\\([^\t]*\\)\t\\(.*\\)\\'" line)
+    (let* ((updated (match-string 1 line))
+           (file (match-string 2 line))
+           (title (match-string 3 line))
+           (tags (match-string 4 line))
+           (links (match-string 5 line))
+           (fields (match-string 6 line))
+           (keys (or (ignore-errors (note-search--note-keys tags links fields)) ""))
+           (type (if (string-match "\\(?:\\`\\| \\)type:\\(\\S-+\\)" keys) (match-string 1 keys) ""))
+           (title (note-search--display-title file title)))
+      (propertize
+       (concat (note-search--fit title (note-search--note-title-width))
+               "  " (propertize (note-search--fit type note-search--type-width) 'face 'shadow)
+               (propertize (concat "  " (file-relative-name file (note-search-notes-dir))
+                                   "  " title "  " keys)
+                           'invisible t))
+       'note-search-loc (cons file 1)
+       'note-search-title title
+       'note-search-keys keys
+       'note-search-updated (substring updated 0 (min 10 (length updated)))))))
+
+(defun note-search--note-matched-keys (cand input)
+  "The search keys of CAND that explain why it matches INPUT.
+Words that are visible in the title or folder, and types, need no explanation."
+  (let ((visible (concat (get-text-property 0 'note-search-title cand) "\n"
+                         (note-search--folder (note-search--note-file cand))))
+        (keys (split-string (or (get-text-property 0 'note-search-keys cand) "")))
+        (case-fold-search t))
+    (string-join
+     (delete-dups
+      (delq nil (mapcar (lambda (word)
+                          (let ((re (regexp-quote word)))
+                            (unless (or (string-match-p "\\`\\(?:!\\|type:\\)" word)
+                                        (string-match-p re visible))
+                              (seq-find (lambda (key) (string-match-p re key)) keys))))
+                        (split-string (plist-get (note-search--note-filter input) :input)))))
+     " ")))
+
+(defun note-search--note-annotate (cand)
+  "The folder and date of note picker candidate CAND, and what matched.
+In a narrow window the match takes the place of the folder."
+  (let* ((window (active-minibuffer-window))
+         (matched (if window
+                      (note-search--note-matched-keys
+                       cand (with-current-buffer (window-buffer window)
+                              (minibuffer-contents-no-properties)))
+                    ""))
+         (wide (>= (note-search--row-width) 125))
+         (folder (note-search--folder (note-search--note-file cand))))
+    (concat "  "
+            (if (or wide (string-empty-p matched))
+                (propertize (note-search--fit folder 24 t) 'face 'shadow)
+              (propertize (note-search--fit matched 24) 'face 'consult-highlight-match))
+            "  " (propertize (or (get-text-property 0 'note-search-updated cand) "") 'face 'shadow)
+            (when (and wide (not (string-empty-p matched)))
+              (concat "  " (propertize matched 'face 'consult-highlight-match))))))
 
 (defun note-search--note-file (cand)
   "The absolute file of note picker candidate CAND."
-  (or (car (get-text-property 0 'note-search-loc cand))
-      (expand-file-name (car (split-string cand "  ")) (note-search-notes-dir))))
+  (car (get-text-property 0 'note-search-loc cand)))
 
 (defun note-search--highlight-regexps (input)
   "Regexps for the words of picker INPUT, to highlight in the preview.
@@ -1237,7 +1368,8 @@ selected sources and types.  An unknown source has no notes."
                                   (delq nil (mapcar #'note-search--note-candidate
                                                     (note-search--lines
                                                      "notes" "--absolute-path" "--sort" "modified"
-                                                     "--format" "{filename}\t{title}\t{tags}\t{links}\t{fields}")))))))
+                                                     "--format"
+                                                     "{updated}\t{filename}\t{title}\t{tags}\t{links}\t{fields}")))))))
                      (push entry note-search--note-cache)
                      entry))))))
 
@@ -1315,6 +1447,8 @@ insert link, open in other window, show backlinks.
                                             "Note (\\<note-search-note-map>\\[note-search-open-note-help] help): "))
                                   :initial initial
                                   :category 'note-search-note
+                                  :annotate (lambda (cand)
+                                              (list cand "" (note-search--note-annotate cand)))
                                   :sort nil
                                   :require-match t
                                   :keymap note-search-note-map
@@ -1342,71 +1476,98 @@ active region's text, otherwise it is read from the minibuffer."
                          (user-error "No matching sections found%s" (note-search--filter-label)))
                      'note-search #'note-search--ranked-candidate))
 
-(defun note-search--snippet (text words)
-  "The part of TEXT to show in a result: its start, or where WORDS first match.
-WORDS are regexps."
+(defun note-search--snippet (text words width)
+  "The part of TEXT that fits in WIDTH columns: its start, or around a match.
+WORDS are regexps; the first match of any of them is always included."
   (let* ((case-fold-search t)
-         (hits (delq nil (mapcar (lambda (re) (string-match re text)) words)))
-         (hit (if hits (apply #'min hits) 0))
-         (start (if (< hit 80) 0 (- hit 30))))
-    (concat (if (> start 0) "…" "")
-            (substring text start (min (length text) (+ start 200))))))
+         (width (max width 12))
+         hit end)
+    (dolist (re words)
+      (when (and (string-match re text) (or (null hit) (< (match-beginning 0) hit)))
+        (setq hit (match-beginning 0) end (match-end 0))))
+    (if (or (null hit) (< end width))
+        (truncate-string-to-width text width nil nil "…")
+      (let* ((start (max 0 (- hit (min 30 (/ width 4)))))
+             ;; Start with a whole word.
+             (space (string-search " " text start)))
+        (when (and space (< space hit)) (setq start (1+ space)))
+        (concat "…" (truncate-string-to-width (substring text start) (1- width) nil nil "…"))))))
 
 (defun note-search--search-candidate (line words)
-  "Turn a ranked search result LINE into a candidate, or nil.
-It shows the headings and the text, with the regexps WORDS highlighted.  The
-title of the note goes into the property `note-search-title'."
+  "Turn a ranked search result LINE into a match, or nil.
+That is a plist: :loc, the :title of the note, the :heading path as shown, the
+:text, and WORDS, the regexps to highlight.  See `note-search--search-rows'."
   (when (string-match "\\`[0-9.]+  \\([0-9]+\\)\t\\([^\t]+\\)\t\\([^\t]*\\)\t\\(.*\\)\\'" line)
     (let* ((loc (cons (match-string 2 line) (string-to-number (match-string 1 line))))
+           (file (car loc))
            (text (match-string 4 line))
-           (crumbs (split-string (match-string 3 line) " > "))
-           (path (pop crumbs))
-           (name (note-search--note-name path))
-           (folder (directory-file-name (or (file-name-directory path) "")))
-           (heading (when (string-match "\\`#+ +\\(.*?\\)\\(?: / \\|\\'\\)" text)
+           (crumbs (cdr (split-string (match-string 3 line) " > ")))
+           (note (string-match-p "\\.\\(md\\|markdown\\)\\'" file))
+           (plain (if note
+                      #'note-search--plain
+                    (lambda (code) (string-join (split-string code) " "))))
+           (heading (when (and note (string-match "\\`#+ +\\(.*?\\)\\(?: / \\|\\'\\)" text))
                       (prog1 (match-string 1 text)
                         (setq text (substring text (match-end 0))))))
-           (top (or (car crumbs) heading)))
-      ;; A JIRA issue's first heading is its key, the file name, plus the summary.
-      (when (and top (string-prefix-p name top t))
-        (setq name top)
-        (when crumbs (pop crumbs)))
+           (title (let ((top (or (car crumbs) heading)))
+                    ;; A JIRA issue's first heading is its key plus the summary.
+                    (if (and top (string-prefix-p (note-search--note-name file) top t))
+                        top
+                      (note-search--display-title file))))
+           ;; A heading that only repeats the title says nothing.
+           (new (lambda (name)
+                  (not (string-search (downcase (string-replace "_" " " name)) (downcase title)))))
+           (crumbs (if (and crumbs (not (funcall new (car crumbs)))) (cdr crumbs) crumbs))
+           (heading (and heading (funcall new heading) (funcall plain heading))))
       ;; Newlines arrive as " / ".
-      (setq text (string-trim (replace-regexp-in-string "\\(?: /\\)+ " "  " (concat " " text " "))))
-      (propertize
-       (consult--highlight-regexps
-        words t
-        (concat (mapconcat (lambda (crumb) (propertize (concat crumb " > ") 'face 'shadow)) crumbs)
-                (and heading (concat (propertize heading 'face 'bold) "  "))
-                (note-search--snippet text words)))
-       'note-search-loc loc
-       'note-search-title
-       (concat (consult--highlight-regexps
-                words t (propertize (truncate-string-to-width name 60 nil nil "…")
-                                    'face 'consult-file))
-               (unless (string-empty-p folder)
-                 (propertize (format "  (%s)" folder) 'face 'shadow)))))))
+      (setq text (funcall plain (replace-regexp-in-string "\\(?: /\\)+ " "  " (concat " " text " "))))
+      ;; The heading of a JIRA comment is its author and date.
+      (when (and heading (equal (car (last crumbs)) "Comments"))
+        (setq crumbs (butlast crumbs)))
+      (list :loc loc :title title :text text :words words
+            :heading
+            (concat (mapconcat (lambda (crumb)
+                                 (propertize (concat (funcall plain crumb) " > ") 'face 'shadow))
+                               crumbs)
+                    (and heading (concat (propertize heading 'face 'bold) "  ")))))))
 
-(defun note-search--search-rows (cands)
-  "Put the search results CANDS of one note together, at its best match.
-The first one starts with the title of the note, the others are indented.
-Candidates without a title, from a list of notes, stay as they are."
-  (mapcan
-   (lambda (note)
-     (let ((title (get-text-property 0 'note-search-title (cadr note))))
-       (if (not title)
-           (cdr note)
-         (cl-loop for cand in (cdr note)
-                  for prefix = (concat title "  ") then "    "
-                  collect (propertize (concat prefix cand) 'note-search-loc
-                                      (get-text-property 0 'note-search-loc cand))))))
-   ;; `seq-group-by' puts the groups in the order of their last elements.
-   (let ((notes (make-hash-table :test #'equal)) files)
-     (dolist (cand cands)
-       (let ((file (car (get-text-property 0 'note-search-loc cand))))
-         (unless (gethash file notes) (push file files))
-         (push cand (gethash file notes))))
-     (mapcar (lambda (file) (cons file (nreverse (gethash file notes)))) (nreverse files)))))
+(defun note-search--search-row (match first)
+  "The row for MATCH, from `note-search--search-candidate'.
+The FIRST one of a note has its title and folder, others are indented."
+  (let* ((file (car (plist-get match :loc)))
+         (words (plist-get match :words))
+         (width (note-search--row-width))
+         (start (if first
+                    (concat (propertize (truncate-string-to-width
+                                         (plist-get match :title)
+                                         (min 60 (max 25 (/ (* 2 width) 5))) nil nil "…")
+                                        'face 'consult-file)
+                            "  ")
+                  "    "))
+         (left (concat start (plist-get match :heading)))
+         (folder (if first (+ 2 (min 24 (string-width (note-search--folder file)))) 0))
+         (text (concat left (note-search--snippet (plist-get match :text) words
+                                                  (- width folder (string-width left))))))
+    (setq text (consult--highlight-regexps words t text))
+    (propertize (if first (note-search--row text file) (note-search--fit text width))
+                'note-search-loc (plist-get match :loc))))
+
+(defun note-search--search-rows (matches)
+  "Rows for the search MATCHES, those of one note together, at its best match.
+Strings, from a list of notes, stay as they are."
+  (if (stringp (car matches))
+      matches
+    ;; Not `seq-group-by': it orders the groups by their last elements.
+    (let ((notes (make-hash-table :test #'equal)) files)
+      (dolist (match matches)
+        (let ((file (car (plist-get match :loc))))
+          (unless (gethash file notes) (push file files))
+          (push match (gethash file notes))))
+      (mapcan (lambda (file)
+                (cl-loop for match in (nreverse (gethash file notes))
+                         for first = t then nil
+                         collect (note-search--search-row match first)))
+              (nreverse files)))))
 
 (defun note-search--search-transform (candidate)
   "Async step: turn result lines into rows with CANDIDATE, once all have arrived.
@@ -1705,10 +1866,10 @@ With SECTION non-nil, only from the heading above point to the next one."
 ;;;###autoload
 (defun note-search-similar (&optional section)
   "Show the notes closest in meaning to the current note, best first.
-With SECTION (interactively, two \\[universal-argument]), compare only the
-heading section at point.  Each note is listed once, at its best
+With SECTION, compare only the heading section at point, like
+`note-search-similar-section'.  Each note is listed once, at its best
 matching section.  Needs EMBEDDING_MODEL, like `note_search similar'."
-  (interactive "P")
+  (interactive)
   (unless (note-search--markdown-file-p) (user-error "Not a markdown note"))
   (let ((text (note-search--similar-text section)))
     (when (string-empty-p text) (user-error "Nothing to compare"))
@@ -1724,6 +1885,12 @@ matching section.  Needs EMBEDDING_MODEL, like `note_search similar'."
                    30)
          (user-error "No similar notes found%s" (note-search--filter-label)))
      'note-search #'note-search--similar-candidate)))
+
+;;;###autoload
+(defun note-search-similar-section ()
+  "Show the notes closest in meaning to the heading section at point."
+  (interactive)
+  (note-search-similar t))
 
 (defun note-search--wiki-link-at-point ()
   "Return the name inside the [[...]] link at point, or nil."
@@ -1785,11 +1952,12 @@ its body.")
 
 (defun note-search--ask-sources (command &rest args)
   "Call the search COMMAND with ARGS.
-With \\[universal-argument], first ask for the data sources to search, just this once."
+With any prefix argument, such as \\[universal-argument] or a number typed before
+the key in evil, first ask for the data sources to search, just this once."
   (interactive
    (lambda (spec)
      (setq note-search--chosen-sources nil)
-     (if (not (equal current-prefix-arg '(4)))
+     (if (not current-prefix-arg)
          (advice-eval-interactive-spec spec)
        ;; Before the command asks its own questions: they offer, for
        ;; example, only the tags of these sources.
@@ -1815,6 +1983,7 @@ With \\[universal-argument], first ask for the data sources to search, just this
                    note-search-search-body note-search-live-search
                    note-search-list note-search-segments note-search-open-note
                    note-search-search note-search-ranked-search note-search-similar
+                   note-search-similar-section
                    note-search-search-backlinks note-search-references
                    note-search-search-today note-search-search-this-week
                    note-search-search-last-4-weeks note-search-search-recent))

@@ -53,7 +53,8 @@ These mirror the Neovim plugin's `<leader>n` keys.
 | `SPC n L` | `note-search-list` | All notes, newest first; narrow with `@link #tag word` (all must match). `C-M-i` completes `@note`, `#tag` and `[attr:value]`; `C-o` note actions; `C-s` switches to segments |
 | `SPC n S` | `note-search-segments` | Same for heading sections (segments); opens at the heading. `C-M-i` completes like `SPC n L`; `C-o` note actions (open in other window goes to the section); `C-s` switches to `note-search-open-note` |
 | `SPC n b`, `SPC n s m` | `note-search-ranked-search` | Sections that best match the selected text or, without a selection, a phrase you type (keywords, plus meaning with `EMBEDDING_MODEL`); for when you don't know the exact words |
-| `SPC n s S` | `note-search-similar` | Notes closest in meaning to the current note, best first (needs `EMBEDDING_MODEL`); `C-u C-u` compares only the heading section at point |
+| `SPC n s S` | `note-search-similar` | Notes closest in meaning to the current note, best first (needs `EMBEDDING_MODEL`) |
+| `SPC n s c` | `note-search-similar-section` | Same, but compares only the heading section at point |
 | `SPC n s b` | `note-search-search-body` | Text in note bodies |
 | `SPC n s B` | `note-search-search-backlinks` | Notes linking to the `[[link]]` at point |
 | `SPC n s R` | `note-search-references` | Notes linking to the current note |
@@ -63,14 +64,14 @@ These mirror the Neovim plugin's `<leader>n` keys.
 | `SPC n f t` | `note-search-select-types` | Choose the types searches show, such as `project`, `document` or `image` |
 | `SPC n s f` | `note-search-search-files` | Find a file in the notes directory |
 | `SPC n l` | `note-search-replace-links` | Turn note names in the buffer into `[[links]]` |
-| `SPC n A` | `note-search-agenda` | Agenda buffer (`C-u` hides the summary) |
+| `SPC n A` | `note-search-agenda` | Agenda buffer (a number or `C-u` in front hides the summary) |
 | `SPC n a` | `note-search-agenda-current` | Agenda for the current note |
 | `SPC n g` | `note-search-agenda-jump` | Agenda: open the todo on this line |
 | `SPC n D` | `note-search-agenda-done` | Agenda: mark the todo on this line done |
 | `SPC n i` | `note-search-info-toggle` | Side panel with the note's fields, tags, links, open todos and backlinks; follows the note you edit. `RET` opens a link/backlink/todo, `g` refreshes, `q` closes |
 | `SPC n B` | `note-search-backlinks-toggle` | Show or hide the sections of other notes that link to this one, at the end of the buffer (shown automatically on open, see below). `RET` on a line opens that line of the linking note |
 | `SPC n o` | `note-search-open-page` | Open a note by name; link targets without a note are offered too and open as an empty page that shows only its backlinks |
-| `SPC n v` | `note-search-export` | Export the note to styled HTML (`note_search export`) and open it; `C-u` picks pdf/docx/odt/html via pandoc. Output goes to the temp directory |
+| `SPC n v` | `note-search-export` | Export the note to styled HTML (`note_search export`) and open it; a number or `C-u` in front picks pdf/docx/odt/html via pandoc. Output goes to the temp directory |
 | `SPC n V` | `markdown-live-preview-mode` | Live preview; set `markdown-command` to `pandoc -f markdown+wikilinks_title_after_pipe -t html --standalone --quiet` so `[[links]]` render |
 | `SPC n q` | `note-search-quick-capture` | Capture buffer; saving (`:w`, `C-s`, `C-c C-c`) appends it to today's daily note, with a `Created:` line holding the time and a link to the file you started from (`[[note]]`, or a path link for other files) |
 | `SPC n h` | `note-search-daily-subnote` | Asks for a title, then opens a buffer for the content; saving (`:w`, `C-s`, `C-c C-c`) appends `### TITLE` (plus the `[[links]]`/`#tags` of title and content), a `[time:: HH:MM]` line and the content to today's daily note's Yournal section, like smarthistory's create-note dialog. `C-c C-k` discards |
@@ -97,6 +98,16 @@ completes the values. `C-c ?` shows or hides a help
 window with the syntax, the keys and your sources and types. Selected text is searched as plain
 words: `#`, `@` and `[[ ]]` in it do not become filters.
 
+### Result lists
+
+- `note-search-open-note` shows title, type, folder and date. Path, tags, links and fields are hidden
+  but still match; one that matched is shown in place of the folder, or after the date in a wide
+  window.
+- `note-search-search` shows title, heading, text and, at the right edge, the folder. Markup is left
+  out, and the text starts where a typed word is visible.
+- Notes without a title of their own show their file name in readable form, JIRA issues the summary
+  from their first heading, which `note-search-open-note` also searches.
+
 ### Links in notes
 
 `RET` in evil's normal state (`markdown-do`) and `C-c C-o` on a `[[link]]` open the note of that
@@ -114,14 +125,14 @@ than `in:`.
 segments, best matches) until you change them again. Separate several choices with commas; `*all*`
 removes the limit. Prompts show what is active: `Note [jira; document, image]: `.
 
-With a prefix argument (`C-u`), a search first asks for the sources and searches those just this
+With a prefix argument, a search first asks for the sources and searches those just this
 once; the selected sources stay as they are. That works for all commands above that search notes,
-sections or todos by content, attribute, tag, link or date. If evil uses `C-u` for scrolling
-(`evil-want-C-u-scroll`), bind another key to `universal-argument`, such as `SPC u`.
+sections or todos by content, attribute, tag, link or date. In evil, type any number except 0 before
+the key, for example `4 SPC n /`; elsewhere use `C-u`.
 
 In `note-search-search`, `note-search-open-note`, `note-search-list`, `note-search-segments` and
 `note-search-live-search`, `C-c s` (sources) and `C-c t` (types) change it without losing the
-input; after `C-u` that changes only the current search. To start with a limit, set `note-search-sources` or `note-search-result-types`.
+input; after a prefix argument that changes only the current search. To start with a limit, set `note-search-sources` or `note-search-result-types`.
 
 The agenda, backlinks in the note, the info panel, link completion and commands that look for files
 (`note-search-find-...`) are not limited. Types need a `note_search` with the `--type` option.
