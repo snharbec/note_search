@@ -97,6 +97,13 @@ completes the values. `C-c ?` shows or hides a help
 window with the syntax, the keys and your sources and types. Selected text is searched as plain
 words: `#`, `@` and `[[ ]]` in it do not become filters.
 
+### Links in notes
+
+`RET` in evil's normal state (`markdown-do`) and `C-c C-o` on a `[[link]]` open the note of that
+name from anywhere in the notes directory; case does not matter and `_` equals a space. This needs
+`markdown-enable-wiki-links`. Links in the frontmatter, such as `- "[[Alex K]]"` below `people:`,
+are highlighted and can be followed too, which markdown-mode alone does not do.
+
 ### Sources and types
 
 `note-search-select-sources` and `note-search-select-types` limit all searches (notes, todos,

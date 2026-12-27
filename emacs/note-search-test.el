@@ -508,6 +508,45 @@
       (should (equal (buffer-string)
                      "About [[project x]] with [[adam_varga]], not xylophone. See [[x]] and [[x]].\n")))))
 
+(ert-deftest note-search-test-frontmatter-links ()
+  (skip-unless (require 'markdown-mode nil t))
+  (note-search-test--with-notes
+    (let ((markdown-enable-wiki-links t) (note-search-backlinks-inline nil)
+          (person (expand-file-name "person/alex k.md" dir))
+          (note (expand-file-name "project/a.md" dir)))
+      (note-search-test--write person "# Alex\n")
+      (note-search-test--write
+       note "---\npeople:\n- \"[[Alex K]]\"\ncompany: [[Alex_K]]\n---\n\n[[alex k]]\n\n```\n[[alex k]]\n```\n")
+      (cl-letf (((symbol-function 'note-search--fd) (lambda (&rest _) '("project/a.md" "person/alex k.md"))))
+        (with-current-buffer (find-file-noselect note)
+          (unwind-protect
+              (let (links)
+                (markdown-mode)
+                (note-search-markdown-mode 1)
+                (font-lock-ensure)
+                (goto-char (point-min))
+                (while (re-search-forward "\\[\\[al" nil t)
+                  (push (list (and (memq 'markdown-link-face
+                                         (ensure-list (get-text-property (point) 'face)))
+                                   t)
+                              (and (save-excursion (markdown-wiki-link-p)) t)
+                              (and (markdown-wiki-link-p)
+                                   (save-window-excursion
+                                     (save-current-buffer
+                                       (markdown-do)
+                                       (file-relative-name buffer-file-name dir)))))
+                        links))
+                ;; Two in the frontmatter, one in the text, none in the code block.
+                (should (equal (nreverse links)
+                               '((t t "person/alex k.md") (t t "person/alex k.md")
+                                 (t t "person/alex k.md") (nil nil nil))))
+                (note-search-markdown-mode -1)
+                (goto-char (point-min))
+                (search-forward "[[Al")
+                (should-not (markdown-wiki-link-p)))
+            (kill-buffer)
+            (when (get-file-buffer person) (kill-buffer (get-file-buffer person)))))))))
+
 (ert-deftest note-search-test-wiki-link-at-point ()
   (with-temp-buffer
     (insert "see [[Foo Bar]] and [[baz]]")
