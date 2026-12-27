@@ -170,10 +170,11 @@
 
 (ert-deftest note-search-test-search-capf ()
   (let ((note-search-sources '("notes")) note-search--query-tags note-search--query-values
-        note-search--query-sources)
+        note-search--query-sources
+        (note-search--names-cache '("alex k" "alex_k" "bob" "a, b")))
     (cl-letf (((symbol-function 'note-search--source-names) (lambda () '("notes" "jira")))
               ((symbol-function 'note-search-tags)
-               (lambda () (if (equal note-search-sources '("jira")) '("jtag") '("ntag"))))
+               (lambda () (if (equal note-search-sources '("jira")) '("jtag") '("n tag"))))
               ((symbol-function 'note-search-attribute-values)
                (lambda (_) (if (equal note-search-sources '("jira")) '("Bug") '("meeting")))))
       (pcase-dolist (`(,input ,typed ,values)
@@ -182,7 +183,10 @@
                        ("type:" "" ("meeting"))
                        ("in:jira type:B" "B" ("Bug"))
                        ("in:jira #j" "j" ("jtag"))
-                       ("#n" "n" ("ntag"))))
+                       ("#n" "n" ("n_tag"))
+                       ;; A space in a name is an underscore here.
+                       ("word @alex_" "alex_" ("alex_k" "bob"))
+                       ("@bob,al" "al" ("alex_k" "bob"))))
         (with-temp-buffer
           (insert input)
           (let ((res (note-search--search-capf)))
