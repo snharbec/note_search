@@ -39,7 +39,7 @@ These mirror the Neovim plugin's `<leader>n` keys.
 | `SPC n /` | `note-search-search` | The main search: type words, or select text first, and get the best matching sections as you type, with the words highlighted. Further matches of the same note are indented below its first one. Any word counts, and with `EMBEDDING_MODEL` the meaning too. Takes filters (see below); `C-c ?` shows the syntax. `C-o` note actions |
 | `SPC n t` | `note-search-daily` | Today's daily note |
 | `SPC n T` | `note-search-day-note` | Daily note for a date |
-| `SPC n n` | `note-search-open-note` | Pick a note, recently changed first. Each typed word must match (any order with orderless) the path, title, `#tag`, `@link` or a frontmatter field like `type:project`. The preview highlights the words. `C-o` (embark): `i` insert link, `o` open in other window, `b` backlinks. `C-s` toggles between this picker and `note-search-segments`, keeping the input. `C-M-i` completes `#tag`, `@note` and the value after `attr:` (`type:x` becomes `[type:x]`, `!x` becomes `-x`; attribute values must then be complete) |
+| `SPC n n` | `note-search-open-note` | Pick a note, recently changed first. Each typed word must match (any order with orderless) the path, title, `#tag`, `@link` or a frontmatter field like `type:project`. Takes the filters of the main search too, such as `in:jira` (see below); `TAB` completes them and `C-c ?` shows the syntax. The preview highlights the words. `C-o` (embark): `i` insert link, `o` open in other window, `b` backlinks. `C-s` toggles between this picker and `note-search-segments`, keeping the input. `C-M-i` completes `#tag`, `@note` and the value after `attr:` (`type:x` becomes `[type:x]`, `!x` becomes `-x`; attribute values must then be complete) |
 | | `note-search-find-note` | Find any note file (fd) |
 | `SPC n N c/p/e/d/t` | `note-search-find-company` ... | Find a company/project/person/department/daily note |
 | `SPC n P/E/C/R` | `note-search-create-project` ... | Open a project/person/company/department, or create it (`M-e` takes the typed name) |
@@ -103,6 +103,10 @@ words: `#`, `@` and `[[ ]]` in it do not become filters.
 name from anywhere in the notes directory; case does not matter and `_` equals a space. This needs
 `markdown-enable-wiki-links`. Links in the frontmatter, such as `- "[[Alex K]]"` below `people:`,
 are highlighted and can be followed too, which markdown-mode alone does not do.
+
+The same filters work in `note-search-open-note`. There, part of a tag, note name or type is enough,
+`key:value` matches any other frontmatter field, and `!` in front negates a word or filter other
+than `in:`.
 
 ### Sources and types
 

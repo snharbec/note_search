@@ -200,12 +200,12 @@
   (cl-letf (((symbol-function 'note-search--source-names) (lambda () '("notes" "jira")))
             ((symbol-function 'note-search-attribute-values) (lambda (_) '("mail"))))
     (note-search-search-help)
-    (with-current-buffer note-search--search-help-buffer
+    (with-current-buffer note-search--help-buffer
       (should (string-match-p "C-c \\?  hide this help" (buffer-string)))
       (should (string-match-p "SOURCES\n  notes, jira" (buffer-string))))
-    (should (get-buffer-window note-search--search-help-buffer))
+    (should (get-buffer-window note-search--help-buffer))
     (note-search-search-help)
-    (should-not (get-buffer note-search--search-help-buffer))))
+    (should-not (get-buffer note-search--help-buffer))))
 
 (ert-deftest note-search-test-snippet ()
   (should (equal (note-search--snippet "short text" '("nothing")) "short text"))
@@ -282,6 +282,58 @@
 (ert-deftest note-search-test-highlight-regexps ()
   (should (equal (note-search--highlight-regexps "#meet @tse type:project !draft harald_st a")
                  '("meet" "tse" "project" "harald[_ ]st"))))
+
+(ert-deftest note-search-test-note-filter ()
+  (should (equal (note-search--note-filter
+                  "Weekly #A,b @Alex_K [[My Note]] in:jira,notes type:Bug !people:x")
+                 '(:input "Weekly #a #b @alex_k @my_note type:bug !people:x"
+                   :sources ("jira" "notes") :types nil)))
+  (should (equal (note-search--note-filter "type:mail,Bug in: #")
+                 '(:input "" :sources nil :types ("mail" "bug")))))
+
+(ert-deftest note-search-test-note-picker-filters ()
+  (let ((note-search-sources '("notes")) (note-search-result-types '("meeting"))
+        (note-search-notes-directory "/n")
+        note-search--note-cache note-search--note-current note-search--query-values calls)
+    (cl-letf (((symbol-function 'note-search--source-names) (lambda () '("notes" "jira")))
+              ((symbol-function 'note-search--lines)
+               (lambda (&rest _)
+                 (push (list note-search-sources note-search-result-types) calls)
+                 (if (equal note-search-sources '("jira"))
+                     '("/j/1.md\tLogin\t[]\t[]\t{\"type\":\"Bug\"}"
+                       "/j/2.md\tLogin\t[]\t[]\t{\"type\":\"Story\"}"
+                       "/j/3.md\tLogin\t[]\t[]\t{\"type\":\"Epic\"}")
+                   '("/n/a.md\tA\t[\"tse\"]\t[]\t{}")))))
+      (let* ((minibuffer-completion-table #'note-search--note-table)
+             (find (lambda (input)
+                     (let ((all (let ((completion-styles '(substring)))
+                                (note-search--note-style-all
+                                 input minibuffer-completion-table nil (length input)))))
+                       (when (consp all) (setcdr (last all) nil))
+                       (mapcar (lambda (cand)
+                                 (file-name-base
+                                  (car (get-text-property 0 'note-search-loc cand))))
+                               all)))))
+        (should (equal (funcall find "") '("a")))
+        (should (equal (funcall find "#TSE") '("a")))
+        (should (equal (funcall find "in:jira") '("1" "2" "3")))
+        (should (equal (funcall find "in:jira type:Bug") '("1")))
+        (should (equal (funcall find "Login in:jira type:bug,epic") '("1" "3")))
+        ;; Not a source.
+        (should-not (funcall find "in:ji"))
+        ;; `type:' replaces the selected types; every list is read once.
+        (should (equal (nreverse calls)
+                       '((("notes") ("meeting")) (("jira") ("meeting")) (("jira") nil))))))))
+
+(ert-deftest note-search-test-switch-to-segments-keeps-filters ()
+  (let ((note-search-sources '("notes")) got)
+    (cl-letf (((symbol-function 'minibuffer-contents-no-properties)
+               (lambda () "x #a in:jira type:mail,bug"))
+              ((symbol-function 'note-search--leave-picker)
+               (lambda (_f query) (setq got (list query note-search-sources note-search--one-time)))))
+      (note-search-switch-to-segments)
+      (should (equal got '("x #a ([type:mail] OR [type:bug])" ("jira") t)))
+      (should (equal note-search-sources '("notes"))))))
 
 (ert-deftest note-search-test-segment-query ()
   (should (equal (note-search--segment-query "@tse  type:meeting people:harald_st !draft #a/b gabl")
