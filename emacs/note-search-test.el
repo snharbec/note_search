@@ -101,16 +101,107 @@
                "0.0299  1\t/j/ENG-1.md\tjira/ENG-1.md\t# ENG-1 - Broken login / text" nil)))
     (should (equal (substring-no-properties cand) "SSH Macos > How it works  Use the KEY  now"))
     (should (equal (get-text-property 0 'note-search-loc cand) '("/n/it/Mac.md" . 73)))
-    (should (equal (note-search--search-group cand nil) "Mac  (it)"))
-    (should (eq (note-search--search-group cand t) cand))
+    (should (equal (substring-no-properties (get-text-property 0 'note-search-title cand))
+                   "Mac  (it)"))
     (dolist (word '("SSH" "KEY"))
       (should (memq 'consult-highlight-match
                     (ensure-list (get-text-property (string-search word cand) 'face cand)))))
-    ;; The summary of an issue is part of the group title, not of each result.
+    ;; The summary of an issue is part of the title, not of each result.
     (should (equal (substring-no-properties issue) "Comments > Bob  hi"))
-    (should (equal (note-search--search-group issue nil) "ENG-1 - Broken login  (jira)"))
-    (should (equal (note-search--search-group top nil) (note-search--search-group issue nil))))
+    (dolist (cand (list issue top))
+      (should (equal (substring-no-properties (get-text-property 0 'note-search-title cand))
+                     "ENG-1 - Broken login  (jira)"))))
   (should-not (note-search--search-candidate "No matching segments found." nil)))
+
+(ert-deftest note-search-test-search-transform ()
+  (let* (sent
+         (step (funcall (note-search--search-transform
+                         (lambda (line) (or (note-search--search-candidate line nil)
+                                            (note-search--list-candidate line))))
+                        (lambda (action) (push action sent)))))
+    (funcall step 'flush)
+    (funcall step '("0.9  1\t/n/a.md\ta.md\t# One / x" "0.8  5\t/n/b.md\tb.md\t# Only / y"))
+    (funcall step '("0.7  9\t/n/a.md\ta.md\t# Two / z" "No match"))
+    (should (equal sent '(flush)))
+    (funcall step [indicator finished])
+    (should (equal (car sent) [indicator finished]))
+    ;; Matches of a note are together, in the order of the best ones.
+    (should (equal (mapcar #'substring-no-properties (cadr sent))
+                   '("a  One  x" "    Two  z" "b  Only  y")))
+    (should (equal (mapcar (lambda (cand) (get-text-property 0 'note-search-loc cand)) (cadr sent))
+                   '(("/n/a.md" . 1) ("/n/a.md" . 9) ("/n/b.md" . 5))))
+    ;; A list of notes stays as it is.
+    (funcall step '("2026-01-01 10:00\tT\t/n/a.md" "2026-01-01 09:00\tU\t/n/b.md"))
+    (funcall step [indicator finished])
+    (should (equal (mapcar #'substring-no-properties (cadr sent))
+                   '("2026-01-01 10:00  T" "2026-01-01 09:00  U")))))
+
+(ert-deftest note-search-test-parse-search ()
+  (should (equal (note-search--parse-search
+                  "ssh #mac,os @tse key [[Harald S]] In:jira,notes type:mail a#b x:y")
+                 '(:phrase "ssh key a#b x:y" :tags ("mac" "os") :links ("tse" "Harald S")
+                   :sources ("jira" "notes") :types ("mail"))))
+  ;; Filters without a value, as while typing them.
+  (should (equal (note-search--parse-search "word # in: type:")
+                 '(:phrase "word" :tags nil :links nil :sources nil :types nil))))
+
+(ert-deftest note-search-test-search-args ()
+  (let ((note-search-sources '("notes")) (note-search-result-types nil))
+    (let ((args (note-search--search-args "ssh key")))
+      (should (equal (seq-take args 2) '("search" " ssh key")))
+      (should (equal (cadr (member "--source" args)) "notes"))
+      (should-not (member "--tags" args)))
+    (let ((args (note-search--search-args "ssh #a #b @n in:jira type:Bug")))
+      (should (equal (seq-take args 2) '("search" " ssh")))
+      (should (equal (cadr (member "--tags" args)) "a,b"))
+      (should (equal (cadr (member "--links" args)) "n"))
+      (should (equal (cadr (member "--source" args)) "jira"))
+      (should (equal (cadr (member "--type" args)) "Bug")))
+    ;; Without words: the notes.
+    (should (equal (car (note-search--search-args "in:jira")) "notes"))
+    (should-not (note-search--search-args " in: "))
+    (should (equal note-search-sources '("notes")))))
+
+(ert-deftest note-search-test-region-words ()
+  (should (equal (note-search--region-words "# Plan for [[my note]]\n@bob #tag type:x a#b")
+                 "Plan for my note bob tag type: x a#b"))
+  (should (equal (plist-get (note-search--parse-search (note-search--region-words "in:x y")) :sources)
+                 nil)))
+
+(ert-deftest note-search-test-search-capf ()
+  (let ((note-search-sources '("notes")) note-search--query-tags note-search--query-values
+        note-search--query-sources)
+    (cl-letf (((symbol-function 'note-search--source-names) (lambda () '("notes" "jira")))
+              ((symbol-function 'note-search-tags)
+               (lambda () (if (equal note-search-sources '("jira")) '("jtag") '("ntag"))))
+              ((symbol-function 'note-search-attribute-values)
+               (lambda (_) (if (equal note-search-sources '("jira")) '("Bug") '("meeting")))))
+      (pcase-dolist (`(,input ,typed ,values)
+                     '(("x in:j" "j" ("notes" "jira"))
+                       ("in:notes,ji" "ji" ("notes" "jira"))
+                       ("type:" "" ("meeting"))
+                       ("in:jira type:B" "B" ("Bug"))
+                       ("in:jira #j" "j" ("jtag"))
+                       ("#n" "n" ("ntag"))))
+        (with-temp-buffer
+          (insert input)
+          (let ((res (note-search--search-capf)))
+            (should (equal (buffer-substring (nth 0 res) (nth 1 res)) typed))
+            (should (equal (all-completions "" (nth 2 res)) values)))))
+      (with-temp-buffer
+        (insert "plain:word")
+        (should-not (note-search--search-capf))))))
+
+(ert-deftest note-search-test-search-help-toggles ()
+  (cl-letf (((symbol-function 'note-search--source-names) (lambda () '("notes" "jira")))
+            ((symbol-function 'note-search-attribute-values) (lambda (_) '("mail"))))
+    (note-search-search-help)
+    (with-current-buffer note-search--search-help-buffer
+      (should (string-match-p "C-c \\?  hide this help" (buffer-string)))
+      (should (string-match-p "SOURCES\n  notes, jira" (buffer-string))))
+    (should (get-buffer-window note-search--search-help-buffer))
+    (note-search-search-help)
+    (should-not (get-buffer note-search--search-help-buffer))))
 
 (ert-deftest note-search-test-snippet ()
   (should (equal (note-search--snippet "short text" '("nothing")) "short text"))

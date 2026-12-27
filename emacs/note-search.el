@@ -605,13 +605,16 @@ Interactively, choose the type."
     (unless (member "*all*" chosen)
       (delete-dups (delete "" chosen)))))
 
+(defun note-search--source-names ()
+  "Names of all data sources."
+  (mapcar (lambda (line) (car (split-string line "\t")))
+          (note-search--lines "sources")))
+
 (defun note-search--read-sources ()
   "Ask for data sources.  Return their names, or nil for all."
   (note-search--read-filter
    "Search in sources (comma-separated): "
-   (or (mapcar (lambda (line) (car (split-string line "\t")))
-               (note-search--lines "sources"))
-       (user-error "No data sources found"))))
+   (or (note-search--source-names) (user-error "No data sources found"))))
 
 ;;;###autoload
 (defun note-search-select-sources ()
@@ -922,6 +925,9 @@ each candidate gets an invisible running number (consult's tofu)."
 (defvar note-search--query-tags nil
   "Tags for `note-search-query-capf', fetched once per picker.")
 
+(defvar note-search--query-sources nil
+  "Sources that the cached tags and values of `note-search-search' come from.")
+
 (defvar note-search--query-values nil
   "Alist of attribute name to its values, fetched once per picker.")
 
@@ -1046,9 +1052,10 @@ Drops `#', `@' and `key:' prefixes, skips `!' negations; `_' matches a space."
                             (replace-regexp-in-string "_" "[_ ]" (regexp-quote w) t t)))))
                     (split-string input))))
 
-(defun note-search--note-state (&optional at-line)
+(defun note-search--note-state (&optional search)
   "Consult state function: preview the note with the typed words highlighted.
-The preview jumps to the first match, or with AT-LINE to the candidate's line."
+The preview jumps to the first match.  With SEARCH, for `note-search-search',
+it jumps to the candidate's line, and filters in the input are no words."
   (let ((open (consult--temporary-files))
         (preview (consult--jump-preview))
         (overlays nil))
@@ -1067,7 +1074,10 @@ The preview jumps to the first match, or with AT-LINE to the candidate's line."
                  (with-current-buffer buf
                    (save-excursion
                      (let ((case-fold-search t) first)
-                       (dolist (re (note-search--highlight-regexps input))
+                       (dolist (re (note-search--highlight-regexps
+                                    (if search
+                                        (plist-get (note-search--parse-search input) :phrase)
+                                      input)))
                          (goto-char (point-min))
                          ;; Cap per word so a short word in a huge note stays fast.
                          (let ((n 0))
@@ -1076,7 +1086,7 @@ The preview jumps to the first match, or with AT-LINE to the candidate's line."
                              (let ((ov (make-overlay (match-beginning 0) (match-end 0))))
                                (overlay-put ov 'face 'consult-preview-match)
                                (push ov overlays)))))
-                       (if at-line
+                       (if search
                            (consult--marker-from-line-column
                             buf (cdr (get-text-property 0 'note-search-loc cand)) 0)
                          (copy-marker (or first (point-min))))))))))))
@@ -1230,7 +1240,7 @@ WORDS are regexps."
 (defun note-search--search-candidate (line words)
   "Turn a ranked search result LINE into a candidate, or nil.
 It shows the headings and the text, with the regexps WORDS highlighted.  The
-note goes into the property `note-search-group', the title of its group."
+title of the note goes into the property `note-search-title'."
   (when (string-match "\\`[0-9.]+  \\([0-9]+\\)\t\\([^\t]+\\)\t\\([^\t]*\\)\t\\(.*\\)\\'" line)
     (let* ((loc (cons (match-string 2 line) (string-to-number (match-string 1 line))))
            (text (match-string 4 line))
@@ -1255,57 +1265,228 @@ note goes into the property `note-search-group', the title of its group."
                 (and heading (concat (propertize heading 'face 'bold) "  "))
                 (note-search--snippet text words)))
        'note-search-loc loc
-       'note-search-group (if (string-empty-p folder) name (format "%s  (%s)" name folder))))))
+       'note-search-title
+       (concat (consult--highlight-regexps
+                words t (propertize (truncate-string-to-width name 60 nil nil "…")
+                                    'face 'consult-file))
+               (unless (string-empty-p folder)
+                 (propertize (format "  (%s)" folder) 'face 'shadow)))))))
 
-(defun note-search--search-group (cand transform)
-  "Consult group function for `note-search-search': one group per note.
-Return the title of CAND's group, or CAND itself if TRANSFORM is non-nil."
-  (if transform cand (get-text-property 0 'note-search-group cand)))
+(defun note-search--search-rows (cands)
+  "Put the search results CANDS of one note together, at its best match.
+The first one starts with the title of the note, the others are indented.
+Candidates without a title, from a list of notes, stay as they are."
+  (mapcan
+   (lambda (note)
+     (let ((title (get-text-property 0 'note-search-title (cadr note))))
+       (if (not title)
+           (cdr note)
+         (cl-loop for cand in (cdr note)
+                  for prefix = (concat title "  ") then "    "
+                  collect (propertize (concat prefix cand) 'note-search-loc
+                                      (get-text-property 0 'note-search-loc cand))))))
+   ;; `seq-group-by' puts the groups in the order of their last elements.
+   (let ((notes (make-hash-table :test #'equal)) files)
+     (dolist (cand cands)
+       (let ((file (car (get-text-property 0 'note-search-loc cand))))
+         (unless (gethash file notes) (push file files))
+         (push cand (gethash file notes))))
+     (mapcar (lambda (file) (cons file (nreverse (gethash file notes)))) (nreverse files)))))
+
+(defun note-search--search-transform (candidate)
+  "Async step: turn result lines into rows with CANDIDATE, once all have arrived.
+Only then is it known which results belong to the same note."
+  (lambda (sink)
+    (let (lines)
+      (lambda (action)
+        (cond
+         ((eq action 'flush) (setq lines nil))
+         ((consp action) (setq lines (append lines action)))
+         ((equal action [indicator finished])
+          (when lines
+            (funcall sink (note-search--search-rows (delq nil (mapcar candidate lines))))
+            (setq lines nil))))
+        (unless (consp action) (funcall sink action))))))
+
+(defun note-search--parse-search (input)
+  "Split `note-search-search' INPUT into its words and filters.
+Return a plist: :phrase is a string, :tags, :links, :sources and :types are
+lists.  A filter without a value, as while typing it, is ignored."
+  (let (words tags links sources types (pos 0))
+    (while (string-match "\\[\\[\\([^]]+\\)]]\\|\\S-+" input pos)
+      (setq pos (match-end 0))
+      (let ((word (match-string 0 input))
+            (link (match-string 1 input)))
+        (cond
+         (link (push link links))
+         ((string-match "\\`\\([#@]\\|in:\\|type:\\)\\(.*\\)\\'" word)
+          ;; KIND first: `split-string' changes the match data.
+          (let* ((kind (downcase (match-string 1 word)))
+                 (values (split-string (match-string 2 word) "," t)))
+            (pcase kind
+              ("#" (setq tags (append tags values)))
+              ("@" (setq links (append (reverse values) links)))
+              ("in:" (setq sources (append sources values)))
+              (_ (setq types (append types values))))))
+         (t (push word words)))))
+    (list :phrase (string-join (nreverse words) " ")
+          :tags tags :links (nreverse links) :sources sources :types types)))
+
+(defun note-search--search-args (input)
+  "note_search arguments for `note-search-search' with INPUT, or nil.
+Filters without any words list the matching notes, newest first."
+  (let* ((query (note-search--parse-search input))
+         (phrase (plist-get query :phrase))
+         (tags (plist-get query :tags))
+         (links (plist-get query :links))
+         (sources (plist-get query :sources))
+         (types (plist-get query :types))
+         (note-search-sources (or sources note-search-sources))
+         (note-search-result-types (or types note-search-result-types)))
+    (when (or tags links sources types (not (string-empty-p phrase)))
+      (note-search--filtered
+       (append (if (string-empty-p phrase)
+                   (note-search--list-args "")
+                 ;; The space keeps a leading "-" from looking like an option.
+                 (note-search--ranked-args (concat " " phrase)))
+               (and tags (list "--tags" (string-join tags ",")))
+               (and links (list "--links" (string-join links ","))))))))
+
+(defun note-search--region-words (text)
+  "TEXT on one line, without the characters that would make it a filter."
+  (string-join
+   (split-string
+    (replace-regexp-in-string
+     "\\(\\`\\|\\s-\\)[#@]+" "\\1"
+     (replace-regexp-in-string "\\(\\`\\|\\s-\\)\\(in\\|type\\):" "\\1\\2: "
+                               (replace-regexp-in-string "\\[\\[\\|]]" "" text))))
+   " "))
+
+(defconst note-search--search-help-buffer "*note-search-help*")
+
+(defun note-search--search-help-close ()
+  "Close the help of `note-search-search'.  Return non-nil if it was open."
+  (when-let* ((buffer (get-buffer note-search--search-help-buffer)))
+    (when-let* ((window (get-buffer-window buffer)))
+      (quit-window nil window))
+    (kill-buffer buffer)))
+
+(defun note-search-search-help ()
+  "Show or hide the search syntax of `note-search-search'.
+It also disappears when the search ends."
+  (interactive)
+  (unless (note-search--search-help-close)
+    (let ((sources (note-search--source-names))
+          (types (let (note-search-sources) (note-search-attribute-values "type"))))
+      (with-current-buffer (get-buffer-create note-search--search-help-buffer)
+        (insert (format (substitute-command-keys "\\<note-search-search-map>\
+SEARCH
+  ssh key          best matches first; any word
+                   counts, and so does the meaning
+
+FILTERS  (anywhere in the input, all must match)
+  #tag             has the tag
+  @note            links to the note
+  [[my note]]      same, for names with spaces
+  in:jira          only this source
+  type:meeting     only this type
+  in:notes,jira    one of several, also for type:
+
+  Without words, filters list the matching
+  notes, newest first.  in: and type: replace the
+  selected sources and types for this search.
+
+SOURCES
+  %s
+
+TYPES
+  %s
+
+KEYS
+  C-M-i  complete a #tag, @note, in: or type:
+  \\[note-search-picker-select-sources]  change the sources
+  \\[note-search-picker-select-types]  change the types
+  \\[embark-act]  actions: insert link, open in other
+         window, backlinks
+  \\[note-search-search-help]  hide this help
+
+EXAMPLES
+  ssh key in:jira
+  budget type:meeting #project
+  @harald in:notes
+")
+                        (string-join sources ", ") (string-join types ", ")))
+        (goto-char (point-min))
+        (while (re-search-forward "^[A-Z]+\\b" nil t)
+          (put-text-property (match-beginning 0) (match-end 0) 'face 'bold))
+        (goto-char (point-min))
+        (setq-local cursor-type nil word-wrap t truncate-lines nil)
+        (setq buffer-read-only t)
+        (display-buffer (current-buffer)
+                        '(display-buffer-in-side-window (side . right) (window-width . 54)))))))
 
 (defvar-keymap note-search-search-map
   :doc "Minibuffer keys in `note-search-search'."
   :parent note-search-filter-map
-  "C-o" #'embark-act)
+  "C-o" #'embark-act
+  "C-c ?" #'note-search-search-help)
+
+(defun note-search--search-minibuffer-setup ()
+  "Prepare the minibuffer of `note-search-search'."
+  (setq-local completion-at-point-functions (list #'note-search--search-capf))
+  (add-hook 'minibuffer-exit-hook #'note-search--search-help-close nil t))
 
 ;;;###autoload
 (defun note-search-search (&optional initial)
-  "Search all heading sections as you type, best match first, grouped by note.
+  "Search all heading sections as you type, best match first.
+Further matches of a note are indented below its first one.
 Ranks like `note-search-ranked-search': any of the words counts, and with
-EMBEDDING_MODEL set the meaning too.  INITIAL is the starting input;
-interactively the active region's text, which you can still edit.
-\\<note-search-search-map>\\[embark-act] offers note actions, \\[note-search-picker-select-sources] and \\[note-search-picker-select-types] change the sources and types."
+EMBEDDING_MODEL set the meaning too.  `#tag', `@note', `in:source' and
+`type:type' limit the results; without other words they list notes.
+INITIAL is the starting input; interactively the active region's text,
+which you can still edit.
+\\<note-search-search-map>\\[note-search-search-help] shows the search syntax,
+\\[embark-act] offers note actions,
+\\[note-search-picker-select-sources] and \\[note-search-picker-select-types] change the sources and types."
   (interactive
    (list (when (use-region-p)
-           (prog1 (string-join (split-string (buffer-substring-no-properties
+           (prog1 (note-search--region-words (buffer-substring-no-properties
                                               (region-beginning) (region-end)))
-                               " ")
              (deactivate-mark)))))
   (let* ((default-directory (note-search-notes-dir))
          (note-search--restart #'note-search-search)
          (base (cons note-search-command (note-search--base-args)))
          ;; Without this, a leading `#' would be taken as a separator.
          (consult-async-split-style 'none)
+         (note-search--query-tags nil)
+         (note-search--query-values nil)
+         (note-search--query-sources nil)
          (words nil)
-         (cand (consult--read
-                (consult--process-collection
-                    (lambda (input)
-                      (unless (string-blank-p input)
-                        (setq words (note-search--highlight-regexps input))
-                        ;; The space keeps a leading "-" from looking like an option.
-                        (append base (note-search--filtered
-                                      (note-search--ranked-args (concat " " input))))))
-                  :min-input 2
-                  :transform (note-search--unique-transform
-                              (lambda (line) (note-search--search-candidate line words))))
-                :prompt (note-search--prompt "Search: ")
-                :initial initial
-                :keymap note-search-search-map
-                :category 'note-search-note
-                :group #'note-search--search-group
-                :sort nil
-                :require-match t
-                :lookup #'consult--lookup-member
-                :state (note-search--note-state t))))
+         (cand (minibuffer-with-setup-hook #'note-search--search-minibuffer-setup
+                 (consult--read
+                  (consult--process-collection
+                      (lambda (input)
+                        (when-let* ((args (note-search--search-args input)))
+                          (setq words (note-search--highlight-regexps
+                                       (plist-get (note-search--parse-search input) :phrase)))
+                          (append base args)))
+                    :min-input 2
+                    :transform (consult--async-pipeline
+                                (note-search--search-transform
+                                 (lambda (line)
+                                   (or (note-search--search-candidate line words)
+                                       (note-search--list-candidate line))))
+                                (note-search--unique-transform #'identity)))
+                  :prompt (note-search--prompt
+                           (substitute-command-keys
+                            "Search (\\<note-search-search-map>\\[note-search-search-help] help): "))
+                  :initial initial
+                  :keymap note-search-search-map
+                  :category 'note-search-note
+                  :sort nil
+                  :require-match t
+                  :lookup #'consult--lookup-member
+                  :state (note-search--note-state t)))))
     (when-let* ((loc (and cand (get-text-property 0 'note-search-loc cand))))
       (note-search--visit loc))))
 
@@ -2115,7 +2296,7 @@ wrap it on first use."
     (when-let* ((split (cdr (assq 'consult--split completion-styles-alist))))
       (let ((styles (default-value 'completion-styles))
             (ours '(note-search--names-table note-search--tags-table
-                    note-search--values-table)))
+                    note-search--values-table note-search--sources-table)))
         (setq-local completion-styles-alist
                     (cons (list 'consult--split
                                 (lambda (str table pred point)
@@ -2135,6 +2316,43 @@ wrap it on first use."
   "Complete @note, #tag and [attr:value] in a `note-search-list' query.
 A note name that `@' cannot hold (e.g. with spaces) becomes [[name]]."
   (or (note-search--attr-value-capf) (note-search--at-tag-capf)))
+
+(defun note-search--sources-table (string pred action)
+  "Completion table of the data sources."
+  (complete-with-action
+   action (or (cdr (assoc 'sources note-search--query-values))
+              (let ((names (note-search--source-names)))
+                (push (cons 'sources names) note-search--query-values)
+                names))
+   string pred))
+
+(defun note-search--search-capf ()
+  "Complete @note, #tag, in:source and type:type in a `note-search-search' input.
+Tags and types are those of the sources that the input searches."
+  (let* ((input (buffer-substring-no-properties
+                 (if (minibufferp) (minibuffer-prompt-end) (pos-bol)) (point)))
+         (note-search-sources
+          (or (seq-intersection (plist-get (note-search--parse-search input) :sources)
+                                (all-completions "" #'note-search--sources-table))
+              note-search-sources)))
+    (unless (equal note-search-sources note-search--query-sources)
+      (setq note-search--query-sources note-search-sources
+            note-search--query-tags nil
+            note-search--query-values (seq-filter (lambda (entry) (eq (car entry) 'sources))
+                                                  note-search--query-values)))
+    (let ((capf (if (string-match "\\(?:\\`\\|\\s-\\)\\(in\\|type\\):\\(?:\\S-*,\\)?\\([^,[:space:]]*\\)\\'"
+                                  input)
+                    (let ((beg (- (point) (length (match-string 2 input))))
+                          (in (equal (match-string 1 input) "in")))
+                      (when (minibufferp) (note-search--query-styles))
+                      (setq note-search--values-attr "type")
+                      (list beg (point)
+                            (if in #'note-search--sources-table #'note-search--values-table)
+                            :annotation-function (lambda (_) (if in " source" " type"))))
+                  (note-search--at-tag-capf))))
+      ;; Fill the cache now, while `note-search-sources' is bound.
+      (when capf (all-completions "" (nth 2 capf)))
+      capf)))
 
 (defun note-search--attr-value-capf ()
   "Complete the value in `[attr:value' before point; finishing adds `]'."
