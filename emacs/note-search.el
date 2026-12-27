@@ -2822,12 +2822,62 @@ With \\[universal-argument]: pick FORMAT (pdf, docx, odt, html) and convert the 
     (when note-search-frontmatter-update
       (note-search-update-frontmatter))))
 
+(defvar markdown-regex-wiki-link)
+(defvar markdown-enable-wiki-links)
+(defvar note-search-markdown-mode)
+(declare-function thing-at-point-looking-at "thingatpt")
+(declare-function markdown-convert-wiki-link-to-filename "markdown-mode")
+
+(defun note-search--frontmatter-p (pos)
+  "Non-nil if POS is in the YAML frontmatter, as recognized by markdown-mode."
+  (get-text-property pos 'markdown-yaml-metadata-section))
+
+(defun note-search--match-frontmatter-link (limit)
+  "Font-lock matcher for the next [[link]] in the frontmatter before LIMIT."
+  (let (found)
+    (while (and (not found)
+                (re-search-forward "\\(\\[\\[\\)\\([^]\n]+\\)\\(]]\\)" limit t))
+      (setq found (note-search--frontmatter-p (match-beginning 0))))
+    found))
+
+(defconst note-search--frontmatter-keywords
+  '((note-search--match-frontmatter-link (1 'markdown-markup-face prepend)
+                                         (2 'markdown-link-face prepend)
+                                         (3 'markdown-markup-face prepend)))
+  "Font-lock keywords for links that markdown-mode ignores.")
+
+(defun note-search--frontmatter-link-p ()
+  "Advice for `markdown-wiki-link-p': accept [[links]] in the frontmatter too.
+markdown-mode takes the frontmatter for a code block.  Sets the match data."
+  (and note-search-markdown-mode
+       markdown-enable-wiki-links
+       (note-search--frontmatter-p (point))
+       (thing-at-point-looking-at markdown-regex-wiki-link)))
+
+(defun note-search--follow-wiki-link (name &optional other)
+  "Advice for `markdown-follow-wiki-link': open the note NAME, wherever it is.
+markdown-mode looks only in the current directory.  Return nil to leave the
+link to it if it finds the file or there is no such note.
+OTHER means in another window."
+  (when-let* ((note-search-markdown-mode)
+              ((not (file-exists-p (markdown-convert-wiki-link-to-filename name))))
+              (file (note-search--find-note-file
+                     (note-search--note-name (string-trim name)))))
+    (note-search--find-file file other)
+    t))
+
+(with-eval-after-load 'markdown-mode
+  (advice-add 'markdown-wiki-link-p :after-until #'note-search--frontmatter-link-p)
+  (advice-add 'markdown-follow-wiki-link :before-until #'note-search--follow-wiki-link))
+
 (define-minor-mode note-search-markdown-mode
   "Note features in a markdown buffer: @ completion, link keys, save hooks."
   :lighter nil
   (if note-search-markdown-mode
       (progn
         (add-hook 'completion-at-point-functions #'note-search-at-capf nil t)
+        (font-lock-add-keywords nil note-search--frontmatter-keywords 'append)
+        (font-lock-flush)
         (add-hook 'before-save-hook #'note-search--before-save nil t)
         (add-hook 'after-save-hook #'note-search--schedule-refresh nil t)
         (when (and note-search-exec-auto-execute (note-search--markdown-file-p))
@@ -2835,6 +2885,8 @@ With \\[universal-argument]: pick FORMAT (pdf, docx, odt, html) and convert the 
         (note-search--backlinks-auto))
     (note-search--backlinks-remove)
     (remove-hook 'completion-at-point-functions #'note-search-at-capf t)
+    (font-lock-remove-keywords nil note-search--frontmatter-keywords)
+    (font-lock-flush)
     (remove-hook 'before-save-hook #'note-search--before-save t)
     (remove-hook 'after-save-hook #'note-search--schedule-refresh t)))
 
