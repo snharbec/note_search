@@ -91,6 +91,49 @@
                             (substring-no-properties cand))))
   (should-not (note-search--ranked-candidate "No matching segments found.")))
 
+(ert-deftest note-search-test-search-candidate ()
+  (let* ((words (note-search--highlight-regexps "ssh key"))
+         (cand (note-search--search-candidate
+                "0.0320  73\t/n/it/Mac.md\tit/Mac.md > SSH Macos\t## How it works /  / Use the KEY / now" words))
+         (issue (note-search--search-candidate
+                 "0.0299  5\t/j/ENG-1.md\tjira/ENG-1.md > ENG-1 - Broken login > Comments\t### Bob / hi" nil))
+         (top (note-search--search-candidate
+               "0.0299  1\t/j/ENG-1.md\tjira/ENG-1.md\t# ENG-1 - Broken login / text" nil)))
+    (should (equal (substring-no-properties cand) "SSH Macos > How it works  Use the KEY  now"))
+    (should (equal (get-text-property 0 'note-search-loc cand) '("/n/it/Mac.md" . 73)))
+    (should (equal (note-search--search-group cand nil) "Mac  (it)"))
+    (should (eq (note-search--search-group cand t) cand))
+    (dolist (word '("SSH" "KEY"))
+      (should (memq 'consult-highlight-match
+                    (ensure-list (get-text-property (string-search word cand) 'face cand)))))
+    ;; The summary of an issue is part of the group title, not of each result.
+    (should (equal (substring-no-properties issue) "Comments > Bob  hi"))
+    (should (equal (note-search--search-group issue nil) "ENG-1 - Broken login  (jira)"))
+    (should (equal (note-search--search-group top nil) (note-search--search-group issue nil))))
+  (should-not (note-search--search-candidate "No matching segments found." nil)))
+
+(ert-deftest note-search-test-snippet ()
+  (should (equal (note-search--snippet "short text" '("nothing")) "short text"))
+  (let ((text (concat (make-string 500 ?x) " needle in it")))
+    (should (string-match-p "\\`…x+ needle in it\\'" (note-search--snippet text '("Needle"))))
+    (should (= (length (note-search--snippet text nil)) 200))))
+
+(ert-deftest note-search-test-search-uses-region ()
+  (let (initial)
+    (cl-letf (((symbol-function 'consult--read)
+               (lambda (_table &rest options) (setq initial (plist-get options :initial)) nil)))
+      (with-temp-buffer
+        (transient-mark-mode 1)
+        (insert "before selected\n  words after")
+        (set-mark 8)
+        (goto-char 24)
+        (activate-mark)
+        (call-interactively #'note-search-search)
+        (should (equal initial "selected words"))
+        (should-not (region-active-p))
+        (call-interactively #'note-search-search)
+        (should-not initial)))))
+
 (ert-deftest note-search-test-similar-text ()
   (with-temp-buffer
     (insert "---\ntype: note\n---\n# A\nintro\n## B\n```sh\n# comment\n```\ntail\n## C\nend\n")

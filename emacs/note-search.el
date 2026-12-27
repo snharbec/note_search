@@ -1046,9 +1046,9 @@ Drops `#', `@' and `key:' prefixes, skips `!' negations; `_' matches a space."
                             (replace-regexp-in-string "_" "[_ ]" (regexp-quote w) t t)))))
                     (split-string input))))
 
-(defun note-search--note-state ()
+(defun note-search--note-state (&optional at-line)
   "Consult state function: preview the note with the typed words highlighted.
-The preview jumps to the first match."
+The preview jumps to the first match, or with AT-LINE to the candidate's line."
   (let ((open (consult--temporary-files))
         (preview (consult--jump-preview))
         (overlays nil))
@@ -1076,7 +1076,10 @@ The preview jumps to the first match."
                              (let ((ov (make-overlay (match-beginning 0) (match-end 0))))
                                (overlay-put ov 'face 'consult-preview-match)
                                (push ov overlays)))))
-                       (copy-marker (or first (point-min)))))))))))
+                       (if at-line
+                           (consult--marker-from-line-column
+                            buf (cdr (get-text-property 0 'note-search-loc cand)) 0)
+                         (copy-marker (or first (point-min))))))))))))
 
 (defun note-search-note-insert-link (cand)
   "Embark action: insert a [[link]] to note CAND."
@@ -1213,6 +1216,98 @@ active region's text, otherwise it is read from the minibuffer."
                      (or (apply #'note-search--lines (note-search--ranked-args phrase))
                          (user-error "No matching sections found%s" (note-search--filter-label)))
                      'note-search #'note-search--ranked-candidate))
+
+(defun note-search--snippet (text words)
+  "The part of TEXT to show in a result: its start, or where WORDS first match.
+WORDS are regexps."
+  (let* ((case-fold-search t)
+         (hits (delq nil (mapcar (lambda (re) (string-match re text)) words)))
+         (hit (if hits (apply #'min hits) 0))
+         (start (if (< hit 80) 0 (- hit 30))))
+    (concat (if (> start 0) "…" "")
+            (substring text start (min (length text) (+ start 200))))))
+
+(defun note-search--search-candidate (line words)
+  "Turn a ranked search result LINE into a candidate, or nil.
+It shows the headings and the text, with the regexps WORDS highlighted.  The
+note goes into the property `note-search-group', the title of its group."
+  (when (string-match "\\`[0-9.]+  \\([0-9]+\\)\t\\([^\t]+\\)\t\\([^\t]*\\)\t\\(.*\\)\\'" line)
+    (let* ((loc (cons (match-string 2 line) (string-to-number (match-string 1 line))))
+           (text (match-string 4 line))
+           (crumbs (split-string (match-string 3 line) " > "))
+           (path (pop crumbs))
+           (name (note-search--note-name path))
+           (folder (directory-file-name (or (file-name-directory path) "")))
+           (heading (when (string-match "\\`#+ +\\(.*?\\)\\(?: / \\|\\'\\)" text)
+                      (prog1 (match-string 1 text)
+                        (setq text (substring text (match-end 0))))))
+           (top (or (car crumbs) heading)))
+      ;; A JIRA issue's first heading is its key, the file name, plus the summary.
+      (when (and top (string-prefix-p name top t))
+        (setq name top)
+        (when crumbs (pop crumbs)))
+      ;; Newlines arrive as " / ".
+      (setq text (string-trim (replace-regexp-in-string "\\(?: /\\)+ " "  " (concat " " text " "))))
+      (propertize
+       (consult--highlight-regexps
+        words t
+        (concat (mapconcat (lambda (crumb) (propertize (concat crumb " > ") 'face 'shadow)) crumbs)
+                (and heading (concat (propertize heading 'face 'bold) "  "))
+                (note-search--snippet text words)))
+       'note-search-loc loc
+       'note-search-group (if (string-empty-p folder) name (format "%s  (%s)" name folder))))))
+
+(defun note-search--search-group (cand transform)
+  "Consult group function for `note-search-search': one group per note.
+Return the title of CAND's group, or CAND itself if TRANSFORM is non-nil."
+  (if transform cand (get-text-property 0 'note-search-group cand)))
+
+(defvar-keymap note-search-search-map
+  :doc "Minibuffer keys in `note-search-search'."
+  :parent note-search-filter-map
+  "C-o" #'embark-act)
+
+;;;###autoload
+(defun note-search-search (&optional initial)
+  "Search all heading sections as you type, best match first, grouped by note.
+Ranks like `note-search-ranked-search': any of the words counts, and with
+EMBEDDING_MODEL set the meaning too.  INITIAL is the starting input;
+interactively the active region's text, which you can still edit.
+\\<note-search-search-map>\\[embark-act] offers note actions, \\[note-search-picker-select-sources] and \\[note-search-picker-select-types] change the sources and types."
+  (interactive
+   (list (when (use-region-p)
+           (prog1 (string-join (split-string (buffer-substring-no-properties
+                                              (region-beginning) (region-end)))
+                               " ")
+             (deactivate-mark)))))
+  (let* ((default-directory (note-search-notes-dir))
+         (note-search--restart #'note-search-search)
+         (base (cons note-search-command (note-search--base-args)))
+         ;; Without this, a leading `#' would be taken as a separator.
+         (consult-async-split-style 'none)
+         (words nil)
+         (cand (consult--read
+                (consult--process-collection
+                    (lambda (input)
+                      (unless (string-blank-p input)
+                        (setq words (note-search--highlight-regexps input))
+                        ;; The space keeps a leading "-" from looking like an option.
+                        (append base (note-search--filtered
+                                      (note-search--ranked-args (concat " " input))))))
+                  :min-input 2
+                  :transform (note-search--unique-transform
+                              (lambda (line) (note-search--search-candidate line words))))
+                :prompt (note-search--prompt "Search: ")
+                :initial initial
+                :keymap note-search-search-map
+                :category 'note-search-note
+                :group #'note-search--search-group
+                :sort nil
+                :require-match t
+                :lookup #'consult--lookup-member
+                :state (note-search--note-state t))))
+    (when-let* ((loc (and cand (get-text-property 0 'note-search-loc cand))))
+      (note-search--visit loc))))
 
 (defvar note-search--backlinks-start)
 
@@ -1373,7 +1468,7 @@ With \\[universal-argument], first ask for the data sources to search, just this
                    note-search-backlink-search note-search-search-by-tag
                    note-search-search-body note-search-live-search
                    note-search-list note-search-segments note-search-open-note
-                   note-search-ranked-search note-search-similar
+                   note-search-search note-search-ranked-search note-search-similar
                    note-search-search-backlinks note-search-references
                    note-search-search-today note-search-search-this-week
                    note-search-search-last-4-weeks note-search-search-recent))
