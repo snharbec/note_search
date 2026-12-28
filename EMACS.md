@@ -158,8 +158,9 @@ Without a default key: `note-search-browser-history` (import browser history).
 | `, n b` | `/b` | the lines selected when a typed note was started (as a code block) |
 
 In insert state, `/` waits `note-search-insert-timeout` (0.6 s) for the next key; any other key
-(or no key) types a plain `/`. Typing `@` followed by part of a note name offers completion that
-inserts `[[name]]`.
+(or no key) types a plain `/`. Typing `@` followed by the start of any word of a note name offers completion that inserts
+`[[name]]`: `@smith` finds `alice smith`, shown as `smith (alice smith)`. Typing `#` completes the
+tags of all sources, except in code blocks. Source code files are not offered as links.
 
 ### Backlinks in the note
 

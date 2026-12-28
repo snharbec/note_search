@@ -38,6 +38,7 @@
 (require 'subr-x)
 (require 'consult)
 
+(declare-function markdown-code-block-at-point-p "markdown-mode")
 (declare-function evil-insert-state "evil-states")
 (declare-function evil-define-key* "evil-core")
 (declare-function markdown-mode "markdown-mode")
@@ -2519,16 +2520,29 @@ Line numbers are 1-based."
                 (goto-char close)
                 (insert line "\n")))))))))
 
-;;;; @ completion
+;;;; @ and # completion
 
 (defvar note-search--names-cache nil
-  "Note names (lowercase), newest first, for @ completion.")
+  "Note names (lowercase), newest first, for @ completion.
+Source code files are left out: nobody links to them by name.")
+
+(defvar note-search--tags-cache nil
+  "Tags of all sources, for # completion in notes.")
 
 (defvar note-search--names-process nil)
 (defvar note-search--names-timer nil)
 
+(defun note-search--parse-names (lines)
+  "Names in \"FILE<TAB>TYPE<TAB>LANGUAGE\" LINES, without source code files."
+  (let (names)
+    (dolist (line lines)
+      (pcase-let ((`(,file ,type ,language) (split-string line "\t")))
+        (unless (and (equal type "code") (not (member language '(nil ""))))
+          (push (downcase (note-search--note-name file)) names))))
+    (delete-dups (nreverse names))))
+
 (defun note-search-refresh-names ()
-  "Rebuild the @ completion cache in the background."
+  "Rebuild the @ completion cache in the background, and drop that for #."
   (interactive)
   (unless (process-live-p note-search--names-process)
     (let ((buf (generate-new-buffer " *note-search-names*"))
@@ -2537,7 +2551,8 @@ Line numbers are 1-based."
             (make-process
              :name "note-search-names"
              :command (append (list note-search-command) (note-search--base-args)
-                              '("notes" "--list" "--sort" "modified" "--absolute-path"))
+                              '("notes" "--sort" "modified" "--absolute-path"
+                                "--format" "{filename}\t{attr:type}\t{attr:language}"))
              :buffer buf
              :stderr (get-buffer-create " *note-search-names-stderr*")
              :noquery t
@@ -2545,12 +2560,10 @@ Line numbers are 1-based."
              (lambda (proc _event)
                (unless (process-live-p proc)
                  (when (zerop (process-exit-status proc))
-                   (let (names)
-                     (dolist (line (with-current-buffer buf
-                                     (split-string (buffer-string) "\n" t)))
-                       (let ((file (car (note-search--parse-line line))))
-                         (push (downcase (note-search--note-name (string-trim file))) names)))
-                     (setq note-search--names-cache (delete-dups (nreverse names)))))
+                   (setq note-search--tags-cache nil
+                         note-search--names-cache
+                         (note-search--parse-names
+                          (with-current-buffer buf (split-string (buffer-string) "\n" t)))))
                  (kill-buffer buf))))))))
 
 (defun note-search--schedule-refresh ()
@@ -2566,6 +2579,43 @@ Line numbers are 1-based."
                  (cycle-sort-function . identity))
     (complete-with-action action note-search--names-cache string pred)))
 
+(defun note-search--as-typed (string candidates)
+  "Those CANDIDATES that start with STRING in any case, with STRING as typed.
+Completion while typing needs the exact text as a start."
+  (let ((len (length string)))
+    (delete-dups
+     (mapcar (lambda (cand) (concat string (substring cand len)))
+             (seq-filter (lambda (cand) (string-prefix-p string cand t)) candidates)))))
+
+(defun note-search--name-aliases (string)
+  "Names with a later word starting with STRING, as \"WORD... (NAME)\".
+Completion while typing offers only what starts with the typed text."
+  ;; STRING may already be such a completed text.
+  (let ((re (concat "[ _-]" (regexp-quote (car (split-string string " (")))))
+        (case-fold-search t))
+    (delq nil (mapcar (lambda (name)
+                        (when-let* ((pos (string-match re name)))
+                          (format "%s (%s)" (substring name (1+ pos)) name)))
+                      note-search--names-cache))))
+
+(defun note-search--alias-name (choice)
+  "The note name that CHOICE, from `note-search--at-table', stands for."
+  (let ((choice (downcase choice)))
+    (if (and (not (member choice note-search--names-cache))
+             (string-match " (\\(.*\\))\\'" choice)
+             (member (match-string 1 choice) note-search--names-cache))
+        (match-string 1 choice)
+      choice)))
+
+(defun note-search--at-table (string pred action)
+  "Like `note-search--names-table', but also find names by a later word."
+  (if (or (string-empty-p string) (eq action 'metadata) (eq (car-safe action) 'boundaries))
+      (note-search--names-table string pred action)
+    (complete-with-action
+     action (note-search--as-typed string (append note-search--names-cache
+                                                  (note-search--name-aliases string)))
+     string pred)))
+
 (defun note-search-at-capf ()
   "Complete @name to [[name]]."
   (let* ((end (point))
@@ -2574,7 +2624,7 @@ Line numbers are 1-based."
                (let ((prev (char-before (1- beg))))
                  (or (null prev) (not (string-match-p "[[:alnum:]_-]" (string prev))))))
       (unless note-search--names-cache (note-search-refresh-names))
-      (list beg end #'note-search--names-table
+      (list beg end #'note-search--at-table
             :exclusive 'no
             :company-prefix-length t
             :annotation-function (lambda (_) " note")
@@ -2584,7 +2634,36 @@ Line numbers are 1-based."
                 (let ((start (- (point) (length name) 1)))
                   (when (eq (char-after start) ?@)
                     (delete-region start (point))
-                    (insert "[[" (downcase name) "]]")))))))))
+                    (insert "[[" (note-search--alias-name name) "]]")))))))))
+
+(defun note-search--all-tags-table (string pred action)
+  "Completion table of the tags of all sources."
+  (unless note-search--tags-cache
+    (let (note-search-sources)
+      (setq note-search--tags-cache (note-search-tags))))
+  (complete-with-action action (note-search--as-typed string note-search--tags-cache)
+                        string pred))
+
+(defun note-search-tag-capf ()
+  "Complete #tag in a note, except in code blocks."
+  (let* ((end (point))
+         (beg (save-excursion (skip-chars-backward "[:alnum:]_/-") (point)))
+         (prev (char-before (1- beg))))
+    (when (and (eq (char-before beg) ?#)
+               (or (null prev) (memq prev '(?\s ?\t ?\n ?\( ?\" ?\' ?,)))
+               (not (and (derived-mode-p 'markdown-mode)
+                         (markdown-code-block-at-point-p))))
+      (list beg end #'note-search--all-tags-table
+            :exclusive 'no
+            :company-prefix-length t
+            :annotation-function (lambda (_) " tag")
+            :exit-function
+            (lambda (tag _status)
+              ;; The tag as it is written elsewhere.
+              (when-let* (((not (member tag note-search--tags-cache)))
+                          (known (car (member-ignore-case tag note-search--tags-cache))))
+                (delete-region (- (point) (length tag)) (point))
+                (insert known)))))))
 
 (defun note-search--tags-table (string pred action)
   "Completion table of all tags."
@@ -3219,11 +3298,13 @@ OTHER means in another window."
   (advice-add 'markdown-follow-wiki-link :before-until #'note-search--follow-wiki-link))
 
 (define-minor-mode note-search-markdown-mode
-  "Note features in a markdown buffer: @ completion, link keys, save hooks."
+  "Note features in a markdown buffer: @ and # completion, link keys, save hooks."
   :lighter nil
   (if note-search-markdown-mode
       (progn
-        (add-hook 'completion-at-point-functions #'note-search-at-capf nil t)
+        ;; Before a language server, which knows fewer tags and is slower.
+        (add-hook 'completion-at-point-functions #'note-search-at-capf -10 t)
+        (add-hook 'completion-at-point-functions #'note-search-tag-capf -10 t)
         (font-lock-add-keywords nil note-search--frontmatter-keywords 'append)
         (font-lock-flush)
         (add-hook 'before-save-hook #'note-search--before-save nil t)
@@ -3233,6 +3314,7 @@ OTHER means in another window."
         (note-search--backlinks-auto))
     (note-search--backlinks-remove)
     (remove-hook 'completion-at-point-functions #'note-search-at-capf t)
+    (remove-hook 'completion-at-point-functions #'note-search-tag-capf t)
     (font-lock-remove-keywords nil note-search--frontmatter-keywords)
     (font-lock-flush)
     (remove-hook 'before-save-hook #'note-search--before-save t)
