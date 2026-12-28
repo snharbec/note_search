@@ -697,7 +697,7 @@ Also runs automatically during `import --watch` when `--browser-history` is pass
 
 #### Web Server
 
-Serve a small dashboard and JSON API over the same database used by the CLI:
+Serve a search page and JSON API over the same database used by the CLI:
 
 ``` bash
 # Start on the default port (3000)
@@ -710,17 +710,34 @@ note_search web --port 8080
 note_search web --watch
 ```
 
-Endpoints:
+The page is laid out like a desktop search: search box on top, the *Refine* panel on the left, categories (notes, documents, images, ...) above the result list, and a preview of the selected file below it. *Search in* offers:
 
-- `GET /` — single-page dashboard for browsing and searching notes/todos
-- `GET /api/search` — JSON search endpoint (`text`, `q` for the Obsidian-like query syntax, `attributes`, `kind`)
+- **Content** — sections that best match the words, and with `EMBEDDING_MODEL` the meaning, like `note_search search` and `SPC n /` in Emacs. Limit it with `#tag`, `@note` or `[[note]]`, `in:source` and `type:document`.
+- **File names** — files where every word is part of the path, title, `#tag`, `@link` or an attribute (`people:alex`), newest first, like `note-search-open-note` in Emacs. `!word` leaves files out.
+- **Notes and todos** — the `--query` syntax.
+
+Each result shows the file name, the matching text and a picture: the image itself, or the first page of a PDF, Word or Excel file (also for a note converted from a file next to it). `◀` `▶` in the preview go through the marked words, `↑` `↓` select another result, and a double click or *Open* shows the whole file.
+
+Pages are rendered with `pdftoppm` (poppler) for PDFs and, for the other formats, Quick Look on macOS or LibreOffice (`soffice`) elsewhere, and kept in the user's cache directory (`note_search/previews`). Without these programs, results have an icon instead; HEIC and TIFF images need macOS.
+
+##### Preferences
+
+*Edit data sources…* (or ⚙) lists the [data sources](#data-sources). Ticked ones are searched; the browser remembers that. Sources can also be added and removed there, which changes the `[Sources]` and `[Code]` sections of the config file; new ones are imported right away. This is only possible at `http://localhost:<port>` on the computer the server runs on, because the server listens on all network interfaces and a source makes a directory readable. A removed source's files stay in the database until `clear --source <name>`.
+
+##### Endpoints
+
+- `GET /` — the page
+- `GET /api/find` — the content and file name search (`q`, `mode=content|files`, `category`, `sources`)
+- `GET /api/preview` — image or first page of a file in the database (`filename`)
+- `GET /api/sources`, `PUT /api/sources` — list and replace the data sources
+- `GET /api/search` — JSON search endpoint (`text`, `q` for the Obsidian-like query syntax, `attributes`, `kind`, `sources`)
 - `GET /api/note` — a single note's title, content, and backlinks as JSON
 - `GET /api/tags`, `GET /api/links` — distinct tag/link values, used for `@`/`#` autocomplete in the search box
 - `GET /api/graph` — the full note-link graph (nodes + edges) backing the graph view
 
 ##### Graph View
 
-Open it from the sidebar's "🕸 Graph View" button (shows every note and link), or from a
+Open it with "🕸 Graph view" in the Refine panel (shows every note and link), or from a
 note's "🕸 View in Graph" button (shows just that note plus its direct neighbors — an
 "ego network" view with the note's content in a preview pane below the graph).
 
@@ -813,7 +830,8 @@ note_search clear --source jira                      # remove jira from the data
 - In a source named `jira`, very short sections are left out of the segment index, as for a `jira/` folder in your notes.
 - For a directory with source code, use the `[Code]` section instead, see [Source Code](#source-code).
 - After removing a source from the config, its notes stay in the database until you run `clear --source <name>`. If a source's directory is missing (e.g. an unmounted disk), import reports an error and keeps its notes.
-- `import --watch` reads the config once at start; restart it after changing `[Sources]` or `[Code]`.
+- `import --watch` reads the config once at start; restart it after changing `[Sources]` or `[Code]`. `web --watch` notices changes by itself.
+- Sources can also be added and removed in the [web page's preferences](#preferences).
 
 ### Attribute Mapping Configuration
 

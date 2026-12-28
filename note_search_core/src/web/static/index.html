@@ -16,33 +16,43 @@
     />
     <style>
       :root {
-        --ns-primary: #4f46e5;
-        --ns-primary-hover: #4338ca;
-        --ns-bg: #f8fafc;
+        --ns-primary: #c2410c;
+        --ns-primary-hover: #9a3412;
+        --ns-search: linear-gradient(#f0733a, #dd4f1c);
+        --ns-panel: linear-gradient(#cfe5f4, #b4d5eb);
+        --ns-panel-text: #28536f;
+        --ns-panel-border: #8fbad6;
+        --ns-link: #1d6fa5;
+        --ns-bg: #ffffff;
         --ns-surface: #ffffff;
-        --ns-border: #e2e8f0;
-        --ns-text: #0f172a;
-        --ns-text-muted: #64748b;
-        --ns-accent: #eef2ff;
-        --ns-radius: 10px;
-        --ns-shadow:
-          0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px rgba(15, 23, 42, 0.06);
+        --ns-head: #e6e6e6;
+        --ns-border: #d4dbe0;
+        --ns-text: #1f2933;
+        --ns-text-muted: #5b6873;
+        --ns-accent: #eaf3f9;
+        --ns-mark: #ffee32;
+        --ns-radius: 4px;
+        --ns-shadow: none;
         --ns-font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
         --ns-mono: "JetBrains Mono", ui-monospace, "SF Mono", monospace;
         --ns-graph-link: #cbd5e1;
         --ns-graph-label: #334155;
       }
       :root[data-theme="dark"] {
-        --ns-primary: #818cf8;
-        --ns-primary-hover: #a5b4fc;
-        --ns-bg: #0f172a;
-        --ns-surface: #1e293b;
-        --ns-border: #334155;
-        --ns-text: #e2e8f0;
-        --ns-text-muted: #94a3b8;
-        --ns-accent: #1e2a4a;
-        --ns-shadow:
-          0 1px 2px rgba(0, 0, 0, 0.2), 0 4px 12px rgba(0, 0, 0, 0.3);
+        --ns-primary: #fb923c;
+        --ns-primary-hover: #fdba74;
+        --ns-panel: linear-gradient(#1d3547, #162a39);
+        --ns-panel-text: #a9d0ea;
+        --ns-panel-border: #2f5670;
+        --ns-link: #7cc0ec;
+        --ns-bg: #14191e;
+        --ns-surface: #1b2228;
+        --ns-head: #262f37;
+        --ns-border: #36424c;
+        --ns-text: #e3e8ec;
+        --ns-text-muted: #9aa7b2;
+        --ns-accent: #22313d;
+        --ns-mark: #ffe14d;
         --ns-graph-link: #475569;
         --ns-graph-label: #cbd5e1;
       }
@@ -63,41 +73,279 @@
       }
       .app {
         display: grid;
-        grid-template-columns: 260px 1fr;
+        grid-template: auto minmax(0, 1fr) auto / 250px minmax(0, 1fr);
         height: 100vh;
       }
-      .sidebar {
-        background: var(--ns-surface);
-        border-right: 1px solid var(--ns-border);
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-      }
-      .brand {
-        padding: 18px 20px;
-        border-bottom: 1px solid var(--ns-border);
+      .topbar {
+        grid-column: 1 / -1;
         display: flex;
         align-items: center;
-        gap: 10px;
+        gap: 8px;
+        padding: 10px 12px;
+        background: var(--ns-panel);
+        border-bottom: 1px solid var(--ns-panel-border);
       }
-      .brand-logo {
-        width: 28px;
-        height: 28px;
-        background: var(--ns-primary);
-        border-radius: 7px;
-        display: grid;
-        place-items: center;
+      .search-bar {
+        flex: 1;
+        display: flex;
+        min-width: 0;
+        margin: 0;
+        border: 1px solid var(--ns-panel-border);
+        background: var(--ns-surface);
+      }
+      .topbar button,
+      .sidebar button,
+      .categories button {
+        width: auto;
+        margin: 0;
+      }
+      .topbar .theme-toggle {
+        flex: none;
+        width: 32px;
+        height: 32px;
+        background: var(--ns-surface);
+        border: 1px solid var(--ns-panel-border);
+        border-radius: 3px;
+        font-size: 16px;
+      }
+      .topbar .search-button {
+        flex: none;
+        width: 122px;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: var(--ns-search);
         color: white;
-        font-weight: 700;
+        font-size: 16px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .topbar .search-button:hover {
+        filter: brightness(1.07);
+      }
+      .topbar .reset-button {
+        padding: 0 14px;
+        border: 0;
+        background: none;
+        color: var(--ns-text-muted);
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .topbar .reset-button:hover {
+        color: var(--ns-text);
+      }
+      .sidebar {
+        background: var(--ns-panel);
+        border-right: 1px solid var(--ns-panel-border);
+        color: var(--ns-panel-text);
+        overflow-y: auto;
+      }
+      .refine-tab {
+        display: inline-block;
+        margin: 8px 0 0 10px;
+        padding: 7px 34px 7px 12px;
+        font-size: 15px;
+        font-weight: 600;
+        background: rgba(255, 255, 255, 0.22);
+        clip-path: polygon(0 0, calc(100% - 20px) 0, 100% 100%, 0 100%);
+      }
+      .refine-group {
+        padding: 12px;
+        border-top: 1px solid var(--ns-panel-border);
+      }
+      .refine-title {
+        font-size: 12px;
+        font-style: italic;
+        margin-bottom: 8px;
+      }
+      .refine-group label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        margin: 0;
+        padding: 3px 0;
+        font-size: 13px;
+        color: var(--ns-text);
+        cursor: pointer;
+      }
+      .refine-group input {
+        width: 15px;
+        height: 15px;
+        margin: 0;
+      }
+      .refine-group [type="checkbox"] {
+        border-radius: 2px;
+      }
+      .refine-count {
+        margin-left: auto;
+        font-size: 11px;
+        color: var(--ns-panel-text);
+      }
+      .refine-link {
+        padding: 4px 0;
+        border: 0;
+        background: none;
+        color: var(--ns-link);
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .refine-link:hover,
+      .refine-link.active {
+        text-decoration: underline;
+      }
+      .categories {
+        display: flex;
+        flex-wrap: wrap;
+        padding: 0 12px;
+        background: var(--ns-accent);
+        border-bottom: 1px solid var(--ns-border);
+      }
+      .categories button {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 9px 12px 7px;
+        border: 0;
+        border-bottom: 3px solid transparent;
+        border-radius: 0;
+        background: none;
+        color: var(--ns-text-muted);
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .categories button:hover {
+        color: var(--ns-text);
+      }
+      .categories button.active {
+        background: var(--ns-bg);
+        border-bottom-color: #e8622c;
+        color: var(--ns-text);
+        font-weight: 600;
+      }
+      .categories .count {
+        font-size: 11px;
+        font-weight: 400;
+        color: var(--ns-text-muted);
+      }
+      .content.results-mode {
+        max-width: none;
+        margin: 0;
+        padding: 0;
+        flex: 1;
+        min-height: 0;
+      }
+      .results-pane {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        scroll-padding-top: 34px;
+      }
+      .found-title {
+        padding: 10px 16px;
+        font-size: 18px;
+        font-weight: 600;
+      }
+      .results-pane:focus-visible {
+        outline: 2px solid var(--ns-link);
+        outline-offset: -2px;
+      }
+      .result-head,
+      .match {
+        display: grid;
+        grid-template-columns: 76px minmax(0, 1fr) 96px 104px;
+        column-gap: 14px;
+        padding: 0 16px;
+      }
+      .result-head {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        padding-block: 6px;
+        background: var(--ns-bg);
+        border-block: 1px solid var(--ns-border);
+        font-size: 12px;
+        color: var(--ns-text-muted);
+      }
+      .preview-head {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+      }
+      .preview-title {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 2px 14px;
+        padding: 9px 16px;
+        background: var(--ns-head);
+      }
+      .preview-title strong {
         font-size: 14px;
       }
-      .brand-name {
-        font-weight: 600;
-        font-size: 15px;
-        letter-spacing: -0.01em;
+      .preview-title span {
+        font-size: 12px;
+        color: var(--ns-link);
+        overflow-wrap: anywhere;
+      }
+      .preview-tools {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 16px;
+        background: #fdf6dc;
+        border-bottom: 1px solid var(--ns-border);
+        font-size: 12px;
+        color: #4b4526;
+      }
+      :root[data-theme="dark"] .preview-tools {
+        background: #322e1c;
+        color: #e6dfbe;
+      }
+      .preview-tools button {
+        width: auto;
+        margin: 0;
+        padding: 2px 9px;
+        border: 1px solid currentColor;
+        border-radius: 3px;
+        background: none;
+        color: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .preview-tools button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      .preview-tools .open-note {
+        margin-left: auto;
+      }
+      .preview-body {
+        padding: 16px;
+      }
+      .preview-body .body {
+        border: 0;
+        padding: 0;
+        font-size: 14px;
+      }
+      .body mark,
+      .match mark,
+      .preview-title mark {
+        padding: 0;
+        background: var(--ns-mark);
+        color: #1f2933;
+      }
+      .body mark.current {
+        background: #f97316;
+        color: white;
+      }
+      .plain-text {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font-family: var(--ns-mono);
+        font-size: 12px;
       }
       .theme-toggle {
-        margin-left: auto;
         width: 26px;
         height: 26px;
         display: grid;
@@ -115,60 +363,27 @@
         color: var(--ns-text);
         border-color: #cbd5e1;
       }
-      .search-box {
-        padding: 14px 16px;
-        border-bottom: 1px solid var(--ns-border);
-      }
       .search-input-wrap {
         position: relative;
+        flex: 1;
+        min-width: 0;
       }
-      .search-input {
+      .search-bar .search-input {
         width: 100%;
-        padding: 9px 12px 9px 34px;
-        border: 1px solid var(--ns-border);
-        border-radius: 8px;
-        background: var(--ns-bg);
-        font-size: 13px;
+        height: 36px;
+        margin: 0;
+        padding: 6px 12px;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        font-size: 15px;
         font-family: var(--ns-font);
         color: var(--ns-text);
+        box-shadow: none;
         outline: none;
-        transition:
-          border-color 0.15s,
-          box-shadow 0.15s;
       }
-      .search-input:focus {
-        border-color: var(--ns-primary);
-        box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12);
-        background: var(--ns-surface);
-      }
-      .search-icon {
-        position: absolute;
-        left: 11px;
-        top: 50%;
-        transform: translateY(-50%);
-        color: var(--ns-text-muted);
-        pointer-events: none;
-      }
-      .filter-tab {
-        flex: 1;
-        padding: 7px 10px;
-        font-size: 12px;
-        font-weight: 500;
-        background: transparent;
-        border: 1px solid transparent;
-        border-radius: 6px;
-        color: var(--ns-text-muted);
-        cursor: pointer;
-        text-align: center;
-        transition: all 0.15s;
-      }
-      .filter-tab:hover {
-        color: var(--ns-text);
-      }
-      .filter-tab.active {
-        background: var(--ns-accent);
-        color: var(--ns-primary);
-        border-color: rgba(79, 70, 229, 0.2);
+      .search-bar:focus-within {
+        outline: 2px solid var(--ns-link);
       }
       .autocomplete-list {
         display: none;
@@ -197,10 +412,13 @@
       }
 
       .main {
+        display: flex;
+        flex-direction: column;
         overflow-y: auto;
         background: var(--ns-bg);
       }
       .content {
+        width: 100%;
         max-width: 880px;
         margin: 0 auto;
         padding: 32px 40px;
@@ -391,6 +609,200 @@
         color: #fca5a5;
       }
 
+      .match {
+        padding-block: 8px;
+        border-bottom: 1px solid var(--ns-border);
+        font-size: 13px;
+        cursor: default;
+      }
+      .match:hover {
+        background: var(--ns-accent);
+      }
+      .match.selected {
+        background: var(--ns-head);
+      }
+      .match-title {
+        font-size: 14px;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      .match-file {
+        font-size: 11px;
+        color: var(--ns-link);
+        overflow-wrap: anywhere;
+      }
+      .match-hit {
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        margin-top: 4px;
+        line-height: 1.45;
+        overflow-wrap: anywhere;
+      }
+      .match-hit:hover {
+        text-decoration: underline;
+        text-decoration-color: var(--ns-border);
+      }
+      .match-heading {
+        font-weight: 600;
+      }
+      .match-more {
+        width: auto;
+        margin: 4px 0 0;
+        padding: 0;
+        border: 0;
+        background: none;
+        font-size: 12px;
+        color: var(--ns-link);
+        cursor: pointer;
+      }
+      .match-cell {
+        font-size: 12px;
+        color: var(--ns-text-muted);
+        overflow-wrap: anywhere;
+      }
+      .match-preview {
+        height: 98px;
+        display: grid;
+        place-items: start center;
+      }
+      .match-preview.icon {
+        height: auto;
+        font-size: 24px;
+        line-height: 1.2;
+      }
+      .match-preview img {
+        max-width: 76px;
+        max-height: 98px;
+        border: 1px solid var(--ns-border);
+        background: white;
+      }
+      .note-preview {
+        display: block;
+        max-width: 100%;
+        max-height: 80vh;
+        margin: 0 auto 24px;
+        border: 1px solid var(--ns-border);
+        border-radius: 4px;
+        background: white;
+      }
+
+      dialog.preferences {
+        /* Pico makes every dialog a full-screen flex box. */
+        display: none;
+        position: fixed;
+        inset: 0;
+        margin: auto;
+        width: min(720px, calc(100vw - 32px));
+        min-width: 0;
+        height: fit-content;
+        min-height: 0;
+        max-height: calc(100vh - 64px);
+        overflow-y: auto;
+        padding: 24px 28px;
+        background: var(--ns-surface);
+        color: var(--ns-text);
+        border: 1px solid var(--ns-border);
+        border-radius: var(--ns-radius);
+        font-size: 13px;
+      }
+      dialog.preferences[open] {
+        display: block;
+      }
+      dialog.preferences::backdrop {
+        background: rgba(15, 23, 42, 0.5);
+      }
+      .preferences h2 {
+        font-size: 18px;
+        margin: 0 0 4px;
+        color: var(--ns-text);
+      }
+      .preferences p {
+        margin: 0 0 14px;
+        color: var(--ns-text-muted);
+      }
+      .preferences input {
+        margin: 0;
+      }
+      .preferences input[type="text"] {
+        height: 34px;
+        padding: 4px 10px;
+        font-size: 13px;
+      }
+      .source-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 9px 0;
+        border-top: 1px solid var(--ns-border);
+      }
+      .source-row label {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex: 1;
+        min-width: 0;
+        margin: 0;
+        cursor: pointer;
+      }
+      .source-name {
+        font-weight: 600;
+      }
+      .source-dir {
+        font-family: var(--ns-mono);
+        font-size: 11px;
+        color: var(--ns-text-muted);
+        overflow-wrap: anywhere;
+      }
+      .source-count {
+        color: var(--ns-text-muted);
+        text-align: right;
+      }
+      .preferences button {
+        width: auto;
+        margin: 0;
+        padding: 5px 12px;
+        font-size: 12px;
+        border: 1px solid var(--ns-border);
+        border-radius: 6px;
+        background: var(--ns-surface);
+        color: var(--ns-text);
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .preferences button:hover {
+        border-color: var(--ns-primary);
+        color: var(--ns-primary);
+      }
+      .source-form {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin: 0;
+        padding: 14px 0;
+        border-top: 1px solid var(--ns-border);
+      }
+      .source-form [name="name"] {
+        flex: 1 1 110px;
+        width: auto;
+      }
+      .source-form [name="dir"] {
+        flex: 3 1 240px;
+        width: auto;
+      }
+      .source-form label {
+        margin: 0;
+        white-space: nowrap;
+      }
+      .preferences .preferences-error {
+        color: #dc2626;
+      }
+      .preferences-close {
+        text-align: right;
+      }
+
       .note-header {
         margin-bottom: 24px;
         padding-bottom: 20px;
@@ -511,12 +923,13 @@
       }
 
       .status-line {
-        padding: 6px 12px;
+        grid-column: 1 / -1;
+        min-height: 27px;
+        padding: 4px 12px;
         font-size: 12px;
         color: var(--ns-text-muted);
-        background: var(--ns-surface);
-        border-bottom: 1px solid var(--ns-border);
-        font-family: var(--ns-mono);
+        background: var(--ns-head);
+        border-top: 1px solid var(--ns-border);
         display: flex;
         align-items: center;
         gap: 8px;
@@ -545,10 +958,24 @@
 
       @media (max-width: 720px) {
         .app {
-          grid-template-columns: 1fr;
+          grid-template-columns: minmax(0, 1fr);
         }
         .sidebar {
           display: none;
+        }
+        .topbar .search-button {
+          width: 80px;
+        }
+        .result-head,
+        .match {
+          grid-template-columns: 56px minmax(0, 1fr) 76px;
+        }
+        .match > :last-child,
+        .result-head > :last-child {
+          display: none;
+        }
+        .match-preview img {
+          max-width: 56px;
         }
         .content {
           padding: 20px 16px;
@@ -558,61 +985,95 @@
   </head>
   <body>
     <div class="app">
-      <aside class="sidebar">
-        <div class="brand">
-          <div class="brand-logo">N</div>
-          <div class="brand-name">Note Search</div>
-          <button
-            id="theme-toggle"
-            class="theme-toggle"
-            aria-label="Toggle dark mode"
-            title="Toggle dark mode"
-          ></button>
-        </div>
-        <div class="search-box">
+      <header class="topbar">
+        <form class="search-bar" id="search-form">
+          <button class="search-button">Search</button>
           <div class="search-input-wrap">
-            <svg
-              class="search-icon"
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <circle cx="11" cy="11" r="7"></circle>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-            </svg>
             <input
               id="search"
               class="search-input"
               type="text"
-              placeholder="Search notes, todos, tags…"
+              aria-label="Search"
               spellcheck="false"
               autocomplete="off"
             />
             <div id="autocomplete-list" class="autocomplete-list"></div>
           </div>
-          <button
-            id="graph-toggle"
-            class="filter-tab"
-            style="width: 100%; margin-top: 8px"
-          >
-            🕸 Graph View
-          </button>
+          <button type="button" id="reset" class="reset-button">Reset ↺</button>
+        </form>
+        <button
+          id="preferences-open"
+          class="theme-toggle"
+          aria-label="Preferences"
+          title="Preferences: data sources"
+        >
+          ⚙
+        </button>
+        <button
+          id="theme-toggle"
+          class="theme-toggle"
+          aria-label="Toggle dark mode"
+          title="Toggle dark mode"
+        ></button>
+      </header>
+
+      <aside class="sidebar">
+        <div class="refine-tab">Refine</div>
+        <div class="refine-group" id="search-modes" role="radiogroup" aria-label="Search in">
+          <div class="refine-title">Search in</div>
+          <label title="Sections that match best, by words and meaning">
+            <input type="radio" name="mode" value="content" /> Content
+          </label>
+          <label title="Files by name, title, tag, link or attribute">
+            <input type="radio" name="mode" value="files" /> File names
+          </label>
+          <label title="Notes and todos with the query syntax">
+            <input type="radio" name="mode" value="query" /> Notes and todos (query)
+          </label>
+        </div>
+        <div class="refine-group">
+          <div class="refine-title">Data sources</div>
+          <div id="refine-sources"></div>
+          <button id="preferences-link" class="refine-link">Edit data sources…</button>
+        </div>
+        <div class="refine-group">
+          <button id="graph-toggle" class="refine-link">🕸 Graph view</button>
         </div>
       </aside>
 
       <main class="main">
-        <div id="status" class="status-line" style="display: none">
-          <div class="spinner"></div>
-          <span id="status-text">Searching…</span>
-        </div>
+        <div class="categories" id="categories"></div>
         <div class="content" id="content"></div>
       </main>
+
+      <footer id="status" class="status-line" role="status">
+        <div class="spinner" style="display: none"></div>
+        <span id="status-text"></span>
+      </footer>
     </div>
+
+    <dialog id="preferences" class="preferences" aria-labelledby="preferences-title">
+      <h2 id="preferences-title">Data sources</h2>
+      <p>Searches cover the ticked sources. This is remembered in this browser.</p>
+      <div id="source-list"></div>
+      <form id="source-form" class="source-form">
+        <input type="text" name="name" placeholder="Name" aria-label="Name" required />
+        <input
+          type="text"
+          name="dir"
+          placeholder="Directory, e.g. ~/Documents/reports"
+          aria-label="Directory"
+          required
+        />
+        <label title="Index program files instead of notes and documents">
+          <input type="checkbox" name="code" /> Source code
+        </label>
+        <button>Add</button>
+      </form>
+      <p id="preferences-hint"></p>
+      <p id="preferences-error" class="preferences-error" role="alert"></p>
+      <div class="preferences-close"><button id="preferences-close">Close</button></div>
+    </dialog>
 
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
@@ -691,10 +1152,15 @@
       }
       let debounceTimer = null;
 
+      // The status bar: what is going on, else what can be searched.
       function setStatus(text, show) {
-        const s = $("#status");
-        $("#status-text").textContent = text;
-        s.style.display = show ? "flex" : "none";
+        $("#status .spinner").style.display = show ? "" : "none";
+        const off = sourcesOff();
+        const searched = sourceList.filter((s) => !off.has(s.name));
+        const files = searched.reduce((sum, s) => sum + s.count, 0);
+        $("#status-text").textContent = show
+          ? text
+          : `${files.toLocaleString()} files in ${searched.length} of ${sourceList.length} data sources`;
       }
 
       // ---------- Autocomplete data ----------
@@ -757,6 +1223,15 @@
         let end = cursorPos;
         while (end < value.length && !/\s/.test(value[end])) end++;
         const token = value.slice(start, end);
+        const filter = searchMode !== "query" && token.match(/^(in|type):(?:.*,)?/);
+        if (filter) {
+          return {
+            kind: filter[1],
+            start: start + filter[0].length,
+            end,
+            query: token.slice(filter[0].length),
+          };
+        }
         const sigil = token[0];
         if (sigil !== "@" && sigil !== "#") return null;
         return { kind: sigil === "@" ? "link" : "tag", start, end, query: token.slice(1) };
@@ -784,6 +1259,8 @@
               value.slice(cursorPos, cursorPos + 2) === "]]" ? cursorPos + 2 : cursorPos;
             return { kind: "link", start: openStart, end, query: inner };
           }
+          // Only the query syntax has [attr:value].
+          if (searchMode !== "query") return null;
 
           const end = value[cursorPos] === "]" ? cursorPos + 1 : cursorPos;
           const colonIdx = inner.indexOf(":");
@@ -857,6 +1334,7 @@
         if (ctx.kind === "link") inserted = `[[${value}]] `;
         else if (ctx.kind === "tag") inserted = `#${value} `;
         else if (ctx.kind === "attr-value") inserted = `[${ctx.key}:${value}] `;
+        else if (ctx.kind === "in" || ctx.kind === "type") inserted = `${value} `;
         else {
           inserted = `[${value}:`; // attr-key: leave the bracket open for a value
           isComplete = false;
@@ -883,6 +1361,11 @@
         if (ctx.kind === "tag") source = tagListCache;
         else if (ctx.kind === "link") source = linkListCache;
         else if (ctx.kind === "attr-key") source = attributeNameCache;
+        else if (ctx.kind === "in") source = sourceList.map((s) => s.name);
+        else if (ctx.kind === "type") {
+          source = await fetchAttributeValues("type");
+          if (document.activeElement !== input) return;
+        }
         else if (ctx.kind === "attr-value") {
           source = attributeValueCache[ctx.key];
           if (!source) {
@@ -895,6 +1378,8 @@
         autoCtx = ctx;
         const q = ctx.query.toLowerCase();
         autoItems = (source || []).filter((v) => v.toLowerCase().startsWith(q)).slice(0, 8);
+        // Nothing left to complete.
+        if (autoItems.length === 1 && autoItems[0].toLowerCase() === q) autoItems = [];
         autoIndex = 0;
         renderAutocompleteList();
       }
@@ -949,6 +1434,8 @@
             break;
           case "search":
             $("#search").value = state.q || "";
+            category = state.category || "";
+            setSearchMode(state.mode || "query");
             executeSearchNow(state.q || "");
             break;
           default:
@@ -967,36 +1454,575 @@
       function runSearch() {
         clearTimeout(debounceTimer);
         const q = $("#search").value.trim();
-        if (!q) {
+        // Without input, the files are listed, newest first.
+        if (!q && searchMode !== "files") {
+          searchNumber++; // drop a search that is still running
+          categoryCounts = { search: null, counts: {} };
+          renderCategories();
+          setStatus("", false);
           renderWelcome();
           return;
         }
-        debounceTimer = setTimeout(() => executeSearchNow(q), 180);
+        // Ranking by meaning takes longer, so wait until typing pauses.
+        const delay = searchMode === "content" ? 350 : 180;
+        debounceTimer = setTimeout(() => executeSearchNow(q), delay);
       }
+
+      // How the input is searched: "content" and "files" (/api/find), or
+      // "query" for notes and todos with the query syntax (/api/search).
+      const SEARCH_MODES = {
+        content: {
+          placeholder: "Search in all text…",
+          hint: "Any words count, the best match comes first. Limit with #tag, @note, in:source or type:document",
+        },
+        files: {
+          placeholder: "Find a file…",
+          hint: "",
+        },
+        query: {
+          placeholder: "Search notes, todos, tags…",
+          hint: "Try @orchard, #project, [[Some Note]], or any word",
+        },
+      };
+      let searchMode;
+      function setSearchMode(mode) {
+        searchMode = SEARCH_MODES[mode] ? mode : "content";
+        localStorage.setItem("ns-search-mode", searchMode);
+        $("#search").placeholder = SEARCH_MODES[searchMode].placeholder;
+        for (const choice of $$("#search-modes input"))
+          choice.checked = choice.value === searchMode;
+        renderCategories();
+      }
+
+      const CATEGORIES = [
+        ["", "All", "🗂"],
+        ["note", "Notes", "📝"],
+        ["document", "Documents", "📄"],
+        ["spreadsheet", "Spreadsheets", "📊"],
+        ["mail", "Mails", "✉️"],
+        ["image", "Images", "🖼"],
+        ["code", "Code", "💻"],
+      ];
+      function categoryIcon(type) {
+        return (CATEGORIES.find(([name]) => name && name === type) || CATEGORIES[1])[2];
+      }
+      let category = "";
+      // Files per category for one search. A content search ranks the best
+      // matches only, so there a number is known once its category was shown.
+      let categoryCounts = { search: null, counts: {} };
+
+      function renderCategories() {
+        const bar = clear($("#categories"));
+        bar.style.display = searchMode === "query" ? "none" : "";
+        const { counts } = categoryCounts;
+        for (const [name, label, icon] of CATEGORIES) {
+          const count = counts[name];
+          bar.appendChild(
+            el(
+              "button",
+              {
+                class: name === category ? "active" : "",
+                "aria-pressed": String(name === category),
+                onclick: () => {
+                  category = name;
+                  renderCategories();
+                  runSearch();
+                },
+              },
+              el("span", { "aria-hidden": "true", text: icon }),
+              label,
+              count == null ? null : el("span", { class: "count", text: count.toLocaleString() }),
+            ),
+          );
+        }
+      }
+
+      function updateCategoryCounts(search, counts) {
+        if (categoryCounts.search !== search) categoryCounts = { search, counts: {} };
+        const known = categoryCounts.counts;
+        const all = Object.values(counts).reduce((a, b) => a + b, 0);
+        if (searchMode === "files") {
+          for (const [name] of CATEGORIES) known[name] = counts[name] || 0;
+          known[""] = all;
+        } else {
+          known[category] = all;
+        }
+        renderCategories();
+      }
+
+      // Counts searches, so that a slow one can't replace a newer result.
+      let searchNumber = 0;
 
       // Filenames matched by the last search - null means "no active
       // search", in which case the graph view shows the whole vault.
       let lastSearchFilenames = null;
 
       async function executeSearchNow(q) {
+        const number = ++searchNumber;
+        const mode = searchMode;
         setStatus("Searching…", true);
         const content = $("#content");
         try {
-          const res = await fetch(
-            `/api/search?q=${encodeURIComponent(q)}`,
-          ).then((r) => r.json());
-          lastSearchFilenames = new Set([
-            ...(res.notes || []).map((n) => n.filename),
-            ...(res.todos || []).map((t) => t.filename),
-          ]);
-          renderResults(content, res);
-          navigateTo({ view: "search", q });
+          const params = new URLSearchParams({ q });
+          const sources = selectedSources();
+          if (sources) params.set("sources", sources.join(","));
+          const search = `${mode} ${params}`;
+          if (mode !== "query") {
+            params.set("mode", mode);
+            if (category) params.set("category", category);
+          }
+          const response = await fetch(
+            `/api/${mode === "query" ? "search" : "find"}?${params}`,
+          );
+          if (!response.ok) throw new Error(await response.text());
+          const res = await response.json();
+          if (number !== searchNumber) return;
+          const found = mode === "query" ? [...res.notes, ...res.todos] : res.matches;
+          lastSearchFilenames = new Set(found.map((n) => n.filename));
+          if (mode === "query") renderResults(content, res);
+          else {
+            updateCategoryCounts(search, res.counts);
+            renderMatches(content, res.matches, q);
+          }
+          navigateTo({ view: "search", q, mode, category });
         } catch (e) {
-          renderError(content, "Search failed", e);
+          if (number === searchNumber) renderError(content, "Search failed", e);
         } finally {
-          setStatus("", false);
+          if (number === searchNumber) setStatus("", false);
         }
       }
+
+      // ---------- Results of the content and file search ----------
+      const SHOWN_HITS = 3;
+
+      // Matches the typed words, without the filters.
+      function wordPattern(q) {
+        const words = q
+          .replace(/\[\[[^\]]*\]\]/g, " ")
+          .split(/\s+/)
+          .filter((w) => w && !/^([#@!]|in:|type:)/.test(w))
+          .sort((a, b) => b.length - a.length)
+          .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+        return words.length ? new RegExp(`(${words.join("|")})`, "gi") : null;
+      }
+      function highlight(text, pattern) {
+        if (!pattern) return [text];
+        return text
+          .split(pattern)
+          .map((part, i) => (i % 2 ? el("mark", { text: part }) : part));
+      }
+
+      let selectMatch = null; // moves the selection of the shown list
+
+      function renderMatches(content, matches, q) {
+        exitGraphMode(content);
+        clear(content);
+        if (!matches.length) {
+          content.appendChild(
+            buildEmpty(
+              "🤷",
+              "No results",
+              (selectedSources() || [""]).length
+                ? "Try other words, another category or more data sources"
+                : "No data source is ticked",
+            ),
+          );
+          return;
+        }
+        content.classList.add("results-mode");
+        const pattern = wordPattern(q);
+        const total = categoryCounts.counts[category];
+        const title = q
+          ? `${total.toLocaleString()} ${total === 1 ? "file" : "files"} found` +
+            (searchMode === "content" ? ", best match first" : "")
+          : "Recently changed";
+
+        const list = el(
+          "div",
+          { class: "results-pane", tabindex: "0", "aria-label": "Results" },
+          el("div", {
+            class: "found-title",
+            text: total > matches.length ? `${title}, the newest ${matches.length} are shown` : title,
+          }),
+          el(
+            "div",
+            { class: "result-head" },
+            el("span"),
+            el("span", { text: "Name" }),
+            el("span", { text: "Date" }),
+            el("span", { text: "Type" }),
+          ),
+        );
+        const pane = el("div", { class: "graph-preview-pane", style: "padding: 0" });
+        const resizer = el("div", {
+          class: "graph-resizer",
+          onmousedown: (e) => startGraphResize(e, split, pane, resizer, "ns-preview-height"),
+        });
+        const split = el("div", { class: "graph-split" }, list, resizer, pane);
+        const height = localStorage.getItem("ns-preview-height");
+        if (height) pane.style.flex = `0 0 ${height}px`;
+
+        let selected = -1;
+        const select = (index, hit) => {
+          if (index < 0 || index >= rows.length) return;
+          if (index !== selected || hit) showPreview(pane, matches[index], pattern, hit);
+          if (selected >= 0) rows[selected].classList.remove("selected");
+          selected = index;
+          rows[index].classList.add("selected");
+          rows[index].scrollIntoView({ block: "nearest" });
+        };
+        const rows = matches.map((m, i) => matchRow(m, pattern, (hit) => select(i, hit)));
+        list.append(...rows);
+        list.addEventListener("keydown", (e) => {
+          if (e.target !== list) return;
+          if (e.key === "ArrowDown") select(selected + 1);
+          else if (e.key === "ArrowUp") select(selected - 1);
+          else if (e.key === "Enter") openNote(matches[selected].filename);
+          else return;
+          e.preventDefault();
+        });
+        selectMatch = (delta) => select(selected + delta);
+        content.appendChild(split);
+        select(0);
+        list.scrollTop = 0;
+      }
+
+      function matchRow(m, pattern, select) {
+        const text = el(
+          "div",
+          null,
+          el("div", { class: "match-title" }, highlight(m.title, pattern)),
+          el("div", { class: "match-file" }, highlight(m.filename, pattern)),
+        );
+        const hits = m.hits.map((h) =>
+          el(
+            "div",
+            {
+              class: "match-hit",
+              onclick: (e) => {
+                e.stopPropagation();
+                select(h);
+              },
+            },
+            h.heading
+              ? el("span", { class: "match-heading" }, highlight(h.heading, pattern))
+              : null,
+            h.heading && h.text ? "  " : null,
+            highlight(h.text, pattern),
+          ),
+        );
+        text.append(...hits.slice(0, SHOWN_HITS));
+        const rest = hits.slice(SHOWN_HITS);
+        if (rest.length) {
+          const more = el("button", {
+            class: "match-more",
+            text: `${rest.length} more ${rest.length === 1 ? "match" : "matches"}`,
+            onclick: (e) => {
+              e.stopPropagation();
+              more.replaceWith(...rest);
+            },
+          });
+          text.appendChild(more);
+        }
+
+        const picture = el("div", { class: "match-preview" });
+        const showIcon = () => {
+          clear(picture).textContent = categoryIcon(m.type);
+          picture.classList.add("icon");
+        };
+        if (m.preview) {
+          const image = previewImage(m.filename, showIcon);
+          image.setAttribute("loading", "lazy");
+          image.src = previewURL(m.filename);
+          picture.appendChild(image);
+        } else showIcon();
+
+        return el(
+          "div",
+          {
+            class: "match",
+            onclick: () => select(),
+            ondblclick: () => openNote(m.filename),
+          },
+          picture,
+          text,
+          el("div", { class: "match-cell", text: formatCardDate(m.updated) || "" }),
+          el("div", { class: "match-cell", text: m.type || "note" }),
+        );
+      }
+
+      // Shows a match below the list, with its words marked and buttons to
+      // go through them. `hit` is the section to start at.
+      async function showPreview(pane, m, pattern, hit) {
+        const current = {};
+        pane.current = current; // the last one selected wins
+        let res;
+        try {
+          const response = await fetch(
+            `/api/note?filename=${encodeURIComponent(m.filename)}`,
+          );
+          if (!response.ok) throw new Error(await response.text());
+          res = await response.json();
+        } catch (e) {
+          if (pane.current === current)
+            clear(pane).appendChild(buildEmpty("⚠️", "Could not load file", String(e)));
+          return;
+        }
+        if (pane.current !== current) return;
+
+        const text = buildNoteBody(res);
+        const marks = pattern ? markWords(text, pattern) : [];
+        let at = -1;
+        const position = el("span");
+        const go = (index, scroll) => {
+          if (!marks.length) return;
+          if (at >= 0) marks[at].classList.remove("current");
+          at = (index + marks.length) % marks.length;
+          marks[at].classList.add("current");
+          position.textContent = `${at + 1} / ${marks.length}`;
+          if (scroll) marks[at].scrollIntoView({ block: "center" });
+        };
+        const button = (label, title, step) => {
+          const b = el("button", { text: label, title, "aria-label": title, onclick: () => go(at + step, true) });
+          b.disabled = !marks.length;
+          return b;
+        };
+        position.textContent = marks.length ? "" : "No marked words in the text";
+
+        const body = el("div", { class: "preview-body" });
+        if (res.preview) body.appendChild(notePreview(res));
+        body.appendChild(text);
+        clear(pane).append(
+          el(
+            "div",
+            { class: "preview-head" },
+            el(
+              "div",
+              { class: "preview-title" },
+              el("strong", null, highlight(m.title, pattern)),
+              el("span", { text: m.filename }),
+            ),
+            el(
+              "div",
+              { class: "preview-tools" },
+              button("◀", "Previous match", -1),
+              button("▶", "Next match", 1),
+              position,
+              el("button", {
+                class: "open-note",
+                text: "Open",
+                onclick: () => openNote(m.filename),
+              }),
+            ),
+          ),
+          body,
+        );
+        pane.scrollTop = 0;
+
+        const headings = hit && hit.heading ? [...text.querySelectorAll("h1,h2,h3,h4")] : [];
+        const heading = headings.find((h) => h.textContent.trim() === hit.heading);
+        const after = (node) =>
+          heading.contains(node) ||
+          heading.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING;
+        // The first page stays in view until a match is asked for.
+        go(heading ? Math.max(marks.findIndex(after), 0) : 0, Boolean(hit));
+        if (heading) heading.scrollIntoView({ block: "center" });
+      }
+
+      // Puts the words in the text of `root` into <mark>, and returns those.
+      function markWords(root, pattern) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        while (walker.nextNode()) nodes.push(walker.currentNode);
+        const marks = [];
+        for (const node of nodes) {
+          const parts = highlight(node.data, pattern);
+          if (parts.length < 2) continue;
+          marks.push(...parts.filter((p) => p.nodeType));
+          node.replaceWith(...parts);
+        }
+        return marks;
+      }
+
+      // The image itself, or the first page of a document.
+      function previewURL(filename) {
+        return `/api/preview?filename=${encodeURIComponent(filename)}`;
+      }
+      function previewImage(filename, onerror) {
+        return el("img", { alt: `Preview of ${filename}`, onerror });
+      }
+
+      function notePreview(res) {
+        const picture = previewImage(res.filename, () => picture.remove());
+        picture.className = "note-preview";
+        picture.src = previewURL(res.filename);
+        return picture;
+      }
+
+      // ---------- Preferences ----------
+      let sourceList = [];
+      let sourcesPoll = null;
+
+      // Unticked sources are remembered, so that new ones are searched.
+      function sourcesOff() {
+        try {
+          return new Set(JSON.parse(localStorage.getItem("ns-sources-off") || "[]"));
+        } catch {
+          return new Set();
+        }
+      }
+      function setSourceOff(name, off) {
+        const names = sourcesOff();
+        if (off) names.add(name);
+        else names.delete(name);
+        localStorage.setItem("ns-sources-off", JSON.stringify([...names]));
+      }
+      // Names of the sources to search; null = all.
+      function selectedSources() {
+        const off = sourcesOff();
+        const names = sourceList.map((s) => s.name);
+        return names.some((n) => off.has(n)) ? names.filter((n) => !off.has(n)) : null;
+      }
+
+      async function loadSources() {
+        const response = await fetch("/api/sources");
+        if (!response.ok) throw new Error(await response.text());
+        const res = await response.json();
+        sourceList = res.sources;
+        renderSources(res.can_edit);
+        clearTimeout(sourcesPoll);
+        if (
+          $("#preferences").open &&
+          sourceList.some((s) => (s.status || "").startsWith("Importing"))
+        ) {
+          sourcesPoll = setTimeout(() => loadSources().catch(showSourceError), 2000);
+        }
+      }
+
+      function showSourceError(e) {
+        $("#preferences-error").textContent = e ? e.message || String(e) : "";
+      }
+
+      function sourceTick(s) {
+        const tick = el("input", {
+          type: "checkbox",
+          dataset: { source: s.name },
+          onchange: () => {
+            setSourceOff(s.name, !tick.checked);
+            // The same source in the preferences and the panel.
+            for (const other of $$("input[data-source]"))
+              if (other.dataset.source === s.name) other.checked = tick.checked;
+            setStatus("", false);
+            if ($("#search").value.trim() || searchMode === "files") runSearch();
+          },
+        });
+        tick.checked = s.served && !sourcesOff().has(s.name);
+        tick.disabled = !s.served;
+        return tick;
+      }
+
+      function renderRefineSources() {
+        clear($("#refine-sources")).append(
+          ...sourceList.map((s) =>
+            el(
+              "label",
+              { title: s.dir },
+              sourceTick(s),
+              s.name,
+              el("span", { class: "refine-count", text: s.count.toLocaleString() }),
+            ),
+          ),
+        );
+      }
+
+      function renderSources(canEdit) {
+        $("#source-form").style.display = canEdit ? "" : "none";
+        $("#preferences-hint").textContent = canEdit
+          ? "Added sources are written to the config file and imported right away. A running “import --watch” sees them after a restart."
+          : "To add or remove sources, open this page on the computer the server runs on, at http://localhost.";
+        setStatus("", false);
+        renderRefineSources();
+        const list = clear($("#source-list"));
+        for (const s of sourceList) {
+          const tick = sourceTick(s);
+          const dir = s.dir || "not in the config file";
+          const remove =
+            canEdit && s.editable
+              ? el("button", {
+                  text: "Remove",
+                  onclick: () => {
+                    // Asks once more, on the button itself.
+                    if (!remove.dataset.sure) {
+                      remove.dataset.sure = "1";
+                      remove.textContent = "Really remove?";
+                      return;
+                    }
+                    setSourceOff(s.name, true);
+                    saveSources(sourceList.filter((o) => o.editable && o !== s));
+                  },
+                })
+              : null;
+          list.appendChild(
+            el(
+              "div",
+              { class: "source-row" },
+              el(
+                "label",
+                null,
+                tick,
+                el(
+                  "span",
+                  null,
+                  el("span", { class: "source-name", text: s.name }),
+                  el("div", { class: "source-dir", text: s.code ? `${dir} (source code)` : dir }),
+                ),
+              ),
+              el("span", {
+                class: "source-count",
+                text: s.status || `${s.count} ${s.count === 1 ? "file" : "files"}`,
+              }),
+              remove,
+            ),
+          );
+        }
+      }
+
+      async function saveSources(sources) {
+        showSourceError(null);
+        try {
+          const response = await fetch("/api/sources", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(sources.map(({ name, dir, code }) => ({ name, dir, code }))),
+          });
+          if (!response.ok) throw new Error(await response.text());
+          await loadSources();
+          return true;
+        } catch (e) {
+          showSourceError(e);
+          return false;
+        }
+      }
+
+      for (const id of ["#preferences-open", "#preferences-link"]) {
+        $(id).addEventListener("click", () => {
+          showSourceError(null);
+          $("#preferences").showModal();
+          loadSources().catch(showSourceError);
+        });
+      }
+      $("#preferences-close").addEventListener("click", () => $("#preferences").close());
+      $("#source-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const form = e.target;
+        const name = form.elements.name.value.trim();
+        const added = { name, dir: form.elements.dir.value, code: form.elements.code.checked };
+        if (await saveSources([...sourceList.filter((s) => s.editable), added])) {
+          setSourceOff(name, false); // it may have been removed before
+          form.reset();
+          loadSources().catch(showSourceError);
+        }
+      });
 
       function renderResults(content, res) {
         exitGraphMode(content);
@@ -1213,13 +2239,24 @@
         }
       }
 
+      function buildNoteBody(res) {
+        const body = el("div", { class: "body" });
+        if (res.type === "code") {
+          body.appendChild(el("div", { class: "plain-text", text: res.content || "" }));
+          return body;
+        }
+        // safe: the HTML is DOMPurify-sanitized; build DOM via Range to
+        // avoid ever assigning to a live node's innerHTML
+        const html = safeHTML(marked.parse(res.content || ""));
+        body.appendChild(document.createRange().createContextualFragment(html));
+        return body;
+      }
+
       // Builds the note header/body/backlinks DOM for `res` as a detached
       // fragment, so both the full-page note view and the graph view's
       // inline preview panel can mount the same content.
       function buildNoteContentDOM(res, opts = {}) {
         const wrap = el("div");
-        const bodyHTML = safeHTML(marked.parse(res.content || ""));
-
         const header = el(
           "div",
           { class: "note-header" },
@@ -1252,12 +2289,8 @@
         if (chips) header.appendChild(chips);
         wrap.appendChild(header);
 
-        const body = el("div", { class: "body" });
-        // safe: bodyHTML is DOMPurify-sanitized; build DOM via Range to
-        // avoid ever assigning to a live node's innerHTML
-        const frag = document.createRange().createContextualFragment(bodyHTML);
-        body.appendChild(frag);
-        wrap.appendChild(body);
+        if (res.preview) wrap.appendChild(notePreview(res));
+        wrap.appendChild(buildNoteBody(res));
 
         const backlinks = res.backlinks || [];
         if (backlinks.length) {
@@ -1327,7 +2360,8 @@
 
       // ---------- Graph view ----------
       function exitGraphMode(content) {
-        content.classList.remove("graph-mode");
+        content.classList.remove("graph-mode", "results-mode");
+        selectMatch = null;
         $("#graph-toggle").classList.remove("active");
       }
 
@@ -1364,6 +2398,7 @@
       async function renderGraph() {
         setStatus("Loading graph…", true);
         const content = $("#content");
+        exitGraphMode(content);
         content.classList.add("graph-mode");
         $("#graph-toggle").classList.add("active");
         clear(content);
@@ -1437,7 +2472,7 @@
       // pane below it. Height is tracked in px (not %) once dragged, so it
       // stays put across window resizes, and persisted to localStorage so
       // the split survives reopening the graph view.
-      function startGraphResize(e, splitEl, previewPane, resizer) {
+      function startGraphResize(e, splitEl, previewPane, resizer, storageKey = "ns-graph-preview-height") {
         e.preventDefault();
         const startY = e.clientY;
         const startHeight = previewPane.getBoundingClientRect().height;
@@ -1463,7 +2498,7 @@
           document.body.style.cursor = "";
           document.body.style.userSelect = "";
           localStorage.setItem(
-            "ns-graph-preview-height",
+            storageKey,
             String(previewPane.getBoundingClientRect().height),
           );
         };
@@ -1480,6 +2515,7 @@
         if (!centerId) return;
         setStatus("Loading graph…", true);
         const content = $("#content");
+        exitGraphMode(content);
         content.classList.add("graph-mode");
         $("#graph-toggle").classList.remove("active"); // this isn't the global graph view
         clear(content);
@@ -1778,7 +2814,7 @@
           buildEmpty(
             "🔍",
             "Search your notes",
-            "Try @orchard, #project, [[Some Note]], or any word",
+            SEARCH_MODES[searchMode].hint,
           ),
         );
         navigateTo({ view: "welcome" });
@@ -1824,24 +2860,44 @@
             return;
           }
         }
-        // No suggestions to accept, but Tab should still never leave the
-        // search box (e.g. jump focus to the Graph View button below it) -
-        // that's surprising while typing a query, and Tab has no other job
-        // here since there's nothing else in the sidebar worth tabbing to.
-        if (e.key === "Tab") {
+        if (selectMatch && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
           e.preventDefault();
+          selectMatch(e.key === "ArrowDown" ? 1 : -1);
           return;
         }
-        if (e.key === "Escape") {
-          $("#search").value = "";
-          renderWelcome();
-        }
+        if (e.key === "Escape") reset();
       });
       $("#search").addEventListener("blur", closeAutocomplete);
       $("#graph-toggle").addEventListener("click", renderGraph);
 
+      $("#search-modes").addEventListener("change", (e) => {
+        setSearchMode(e.target.value);
+        runSearch();
+      });
+      $("#search-form").addEventListener("submit", (e) => {
+        e.preventDefault();
+        closeAutocomplete();
+        runSearch();
+      });
+      const reset = () => {
+        $("#search").value = "";
+        category = "";
+        renderCategories();
+        runSearch();
+      };
+      $("#reset").addEventListener("click", () => {
+        reset();
+        $("#search").focus();
+      });
+
+      setSearchMode(localStorage.getItem("ns-search-mode"));
       renderWelcome();
       loadAutocompleteData();
+      loadSources()
+        .catch((e) => console.error("loadSources failed:", e))
+        .then(() => {
+          if (searchMode === "files") runSearch();
+        });
     </script>
   </body>
 </html>

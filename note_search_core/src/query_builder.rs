@@ -151,6 +151,12 @@ impl QueryBuilder {
         self
     }
 
+    /// Only return results that fulfil `condition`, SQL on `markdown_data m`.
+    pub fn with_condition(mut self, condition: Option<&str>) -> Self {
+        self.conditions.extend(condition.map(str::to_string));
+        self
+    }
+
     /// Push a parameter and return its `?N` placeholder.
     fn param(&mut self, p: Parameter) -> String {
         self.parameters.push(p);

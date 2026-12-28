@@ -38,7 +38,7 @@ pub fn handle_sources(database: &str, configured: &[Source]) {
     }
 }
 
-fn note_counts(db_path: &Path) -> Result<Vec<(String, i64)>, Box<dyn std::error::Error>> {
+pub(crate) fn note_counts(db_path: &Path) -> Result<Vec<(String, i64)>, Box<dyn std::error::Error>> {
     if !db_path.exists() {
         return Ok(Vec::new());
     }

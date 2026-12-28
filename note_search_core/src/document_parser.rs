@@ -59,6 +59,10 @@ pub fn is_document(path: &Path) -> bool {
             .is_some_and(|n| n.to_string_lossy().starts_with("~$"))
 }
 
+pub(crate) fn is_image(path: &Path) -> bool {
+    document_type(&extension(path)) == Some("image")
+}
+
 /// Parse the document at `path`. One that can't be read is reported and
 /// still returned with its name and whatever metadata was found.
 pub fn parse_document(

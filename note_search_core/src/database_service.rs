@@ -13,6 +13,8 @@ pub struct DatabaseService {
     pub sources: Vec<String>,
     /// Values of the `type` attribute to search; empty means all.
     pub types: Vec<String>,
+    /// Further SQL condition on `markdown_data m` for searches.
+    condition: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -140,7 +142,13 @@ impl DatabaseService {
             database_path: database_path.to_string(),
             sources: Vec::new(),
             types: Vec::new(),
+            condition: None,
         }
+    }
+
+    pub(crate) fn with_condition(mut self, condition: Option<String>) -> Self {
+        self.condition = condition;
+        self
     }
 
     pub fn with_sources(mut self, sources: &[String]) -> Self {
@@ -168,6 +176,7 @@ impl DatabaseService {
             .with_tag_aliases(crate::commands::mapping::MappingConfig::load().tag_aliases)
             .with_sources(&self.sources)
             .with_types(&self.types)
+            .with_condition(self.condition.as_deref())
     }
 
     /// Hybrid search: segments ranked by both keyword relevance (full-text
