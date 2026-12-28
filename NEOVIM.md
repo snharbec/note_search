@@ -86,7 +86,7 @@ Real-time search as you type, with results updating dynamically. Matches words i
 
 ### 4b. Best-Match Search (`ranked_search(phrase)`)
 
-Asks for a phrase and lists the 30 heading sections that match it best, using the CLI's `search` command. Sections are ranked by keyword relevance (any of the words counts) and, when `note_search` runs with `EMBEDDING_MODEL` set, by meaning too. Use it when you don't remember the exact words. Selecting a result opens the note at that heading.
+Asks for a phrase and lists the 30 heading sections that match it best, using the CLI's `search` command. Sections are ranked by keyword relevance (any of the words counts) and, when `note_search` runs with `EMBEDDING_MODEL` set, by meaning too. For a single word, sections containing it come first. Use it when you don't remember the exact words. Selecting a result opens the note at that heading.
 
 `:NoteSearchRanked [phrase]` command or `<leader>nsm` keymap.
 

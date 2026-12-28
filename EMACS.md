@@ -36,7 +36,7 @@ These mirror the Neovim plugin's `<leader>n` keys.
 
 | Key | Command | What it does |
 | --- | --- | --- |
-| `SPC n /` | `note-search-search` | The main search: type words, or select text first, and get the best matching sections as you type, with the words highlighted. Further matches of the same note are indented below its first one. Any word counts, and with `EMBEDDING_MODEL` the meaning too. Takes filters (see below); `C-c ?` shows the syntax. `C-o` note actions |
+| `SPC n /` | `note-search-search` | The main search: type words, or select text first, and get the best matching sections as you type, with the words highlighted. Further matches of the same note are indented below its first one. Any word counts, and with `EMBEDDING_MODEL` the meaning too; for a single word, sections containing it come first. Takes filters (see below); `C-c ?` shows the syntax. `C-o` note actions |
 | `SPC n t` | `note-search-daily` | Today's daily note |
 | `SPC n T` | `note-search-day-note` | Daily note for a date |
 | `SPC n n` | `note-search-open-note` | Pick a note, recently changed first. Each typed word must match (any order with orderless) the path, title, `#tag`, `@link` or a frontmatter field like `type:project`. Takes the filters of the main search too, such as `in:jira` (see below); `TAB` completes them and `C-c ?` shows the syntax. The preview highlights the words. `C-o` (embark): `i` insert link, `o` open in other window, `b` backlinks. `C-s` toggles between this picker and `note-search-segments`, keeping the input. `C-M-i` completes `#tag`, `@note` and the value after `attr:` (`type:x` becomes `[type:x]`, `!x` becomes `-x`; attribute values must then be complete) |
