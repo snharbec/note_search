@@ -1828,7 +1828,7 @@
 
         autoCtx = ctx;
         const q = ctx.query.toLowerCase();
-        autoItems = completions(source || [], ctx.query).slice(0, 50);
+        autoItems = completions(source || [], ctx.query).slice(0, ctx.kind === "filter" ? Infinity : 50);
         // Nothing left to complete.
         if (autoItems.length === 1 && autoItems[0].toLowerCase() === q) autoItems = [];
         // "in" or "type" may just be a word: Enter then searches for it.

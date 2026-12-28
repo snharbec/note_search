@@ -803,20 +803,20 @@ impl QueryBuilder {
     /// SQL on `markdown_data m` for notes with one of the `values` of an
     /// attribute, without parameters.
     pub(crate) fn attribute_condition(key: &str, values: &[String]) -> String {
+        let value = |v: &String| QueryExpr::Attribute { key: key.to_string(), value: Some(v.clone()) };
+        Self::note_condition(&QueryExpr::Or(values.iter().map(value).collect()))
+    }
+
+    /// SQL on `markdown_data m` for the notes that match `expr`, without parameters.
+    pub(crate) fn note_condition(expr: &QueryExpr) -> String {
         let mut builder = QueryBuilder::new();
-        let conditions: Vec<String> = values
-            .iter()
-            .map(|value| {
-                let expr = QueryExpr::Attribute { key: key.to_string(), value: Some(value.clone()) };
-                builder.expr_to_note_condition(&expr).0
-            })
-            .collect();
+        let condition = builder.expr_to_note_condition(expr).0;
         static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\?(\d+)").unwrap());
         let literal = |found: &Captures| match &builder.parameters[found[1].parse::<usize>().unwrap() - 1] {
             Parameter::Text(text) => format!("'{}'", text.replace('\'', "''")),
             Parameter::Int(number) => number.to_string(),
         };
-        format!("({})", PLACEHOLDER.replace_all(&conditions.join(" OR "), literal))
+        format!("({})", PLACEHOLDER.replace_all(&condition, literal))
     }
 
     /// Convert a QueryExpr to a SQL condition string for todo queries.
@@ -1988,6 +1988,10 @@ mod tests {
         assert_eq!(notes_for(&db, query("apple modified:<7d")), vec!["new.md"]);
         assert_eq!(notes_for(&db, query("modified:>7d")), vec!["old.md"]);
         assert_eq!(notes_for(&db, query("-modified:<7d")), vec!["old.md"]);
+        for (filter, count) in [("modified:<7d", 1), ("-modified:<7d OR modified:<7d", 2), ("it's", 0)] {
+            let found = db.clone().with_filter(filter)?.search_notes(&SearchCriteria::default())?;
+            assert_eq!(found.len(), count, "{filter}");
+        }
         assert_eq!(notes_for(&db, query("modified:<")).len(), 2);
         assert!(notes_for(&db, query("modified:soon")).is_empty());
         Ok(())

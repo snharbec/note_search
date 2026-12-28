@@ -12,6 +12,7 @@ pub fn handle_hybrid_search(
     tags: &Option<String>,
     links: &Option<String>,
     types: &[String],
+    filter: Option<&str>,
     limit: usize,
     format: &Option<String>,
     absolute_path: bool,
@@ -33,9 +34,15 @@ pub fn handle_hybrid_search(
         String::new()
     };
 
-    let database_service = DatabaseService::new(database)
+    let mut database_service = DatabaseService::new(database)
         .with_sources(sources)
         .with_types(types);
+    if let Some(filter) = filter {
+        database_service = database_service.with_filter(filter).unwrap_or_else(|e| {
+            eprintln!("Error parsing filter: {}", e);
+            process::exit(1);
+        });
+    }
     match database_service.search_hybrid(phrase, &tags_vec, &links_vec, limit) {
         Ok(results) if results.is_empty() => println!("No matching segments found."),
         Ok(results) => {
