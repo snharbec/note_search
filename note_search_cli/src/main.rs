@@ -3,6 +3,7 @@ use clap_complete::Shell;
 use note_search::commands::args::{CommonSearchArgs, SegmentSearchArgs, TodoSearchArgs};
 use note_search::sources::{self, Source};
 use std::env;
+use std::net::SocketAddr;
 use std::path::Path;
 use std::process;
 
@@ -355,6 +356,10 @@ enum Commands {
         /// Port to serve on
         #[arg(short, long, default_value = "3000")]
         port: u16,
+
+        /// Address to listen on; 127.0.0.1 allows only this computer
+        #[arg(long, value_name = "IP", default_value = "0.0.0.0")]
+        host: std::net::IpAddr,
 
         /// Watch mode: continuously monitor directory for changes
         #[arg(long = "watch")]
@@ -717,14 +722,14 @@ fn main() {
                 *use_timestamp,
             );
         }
-        Commands::Web { port, watch } => {
+        Commands::Web { port, host, watch } => {
             let rt = tokio::runtime::Runtime::new().unwrap();
             let mut import = pick(&sources, selected);
             if import.is_empty() {
                 import.push(Source::notes("."));
             }
             rt.block_on(note_search::web::start_server(
-                *port,
+                SocketAddr::new(*host, *port),
                 database,
                 selected.to_vec(),
                 *watch,

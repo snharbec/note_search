@@ -706,6 +706,9 @@ note_search web
 # Custom port
 note_search web --port 8080
 
+# Only reachable from this computer (default: from the whole network, without a password)
+note_search web --host 127.0.0.1
+
 # Watch mode: keep re-importing NOTE_SEARCH_DIR while serving
 note_search web --watch
 ```
@@ -722,7 +725,7 @@ Pages are rendered with `pdftoppm` (poppler) for PDFs and, for the other formats
 
 ##### Preferences
 
-*Edit data sources…* (or ⚙) lists the [data sources](#data-sources). Ticked ones are searched; the browser remembers that. Sources can also be added and removed there, which changes the `[Sources]` and `[Code]` sections of the config file; new ones are imported right away. This is only possible at `http://localhost:<port>` on the computer the server runs on, because the server listens on all network interfaces and a source makes a directory readable. A removed source's files stay in the database until `clear --source <name>`.
+*Edit data sources…* (or ⚙) lists the [data sources](#data-sources). Ticked ones are searched; the browser remembers that. Sources can also be added and removed there, which changes the `[Sources]` and `[Code]` sections of the config file; new ones are imported right away. This is only possible at `http://localhost:<port>` on the computer the server runs on, because the server listens on all network interfaces by default and a source makes a directory readable. A removed source's files stay in the database until `clear --source <name>`.
 
 ##### Endpoints
 
