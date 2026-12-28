@@ -18,6 +18,8 @@ const MAX_FILES: usize = 100;
 /// Characters of a section shown, and how many of them before the match.
 const SNIPPET: usize = 320;
 const SNIPPET_LEAD: usize = 80;
+/// Characters that fill the small page of a text file in the result list.
+const PAGE_START: usize = 1500;
 
 /// The `type`s with a category of their own; everything else is a note.
 const CATEGORIES: [&str; 5] = ["document", "spreadsheet", "mail", "image", "code"];
@@ -57,6 +59,8 @@ pub struct Match {
     pub updated: Option<i64>,
     /// Whether `/api/preview` can show the file.
     pub preview: bool,
+    /// The start of the text, to draw as a page if there is no preview.
+    pub start: Option<String>,
     pub hits: Vec<Hit>,
 }
 
@@ -154,7 +158,7 @@ pub fn search_content(
                 };
                 position.insert(section.filename.clone(), matches.len());
                 let title = row.display_title(&conn)?;
-                matches.push(row.into_match(title));
+                matches.push(row.into_match(title, &conn)?);
                 matches.len() - 1
             }
         };
@@ -221,7 +225,7 @@ pub fn search_files(
                 }
             }
         }
-        let mut found = row.into_match(title);
+        let mut found = row.into_match(title, &conn)?;
         if !shown.is_empty() {
             found.hits.push(Hit {
                 line: 1,
@@ -287,16 +291,27 @@ impl FileRow {
         texts(&self.fields["type"]).into_iter().next()
     }
 
-    fn into_match(self, title: String) -> Match {
-        Match {
+    fn into_match(self, title: String, conn: &Connection) -> rusqlite::Result<Match> {
+        let preview = preview::original(&self.filename, &self.fields).is_some();
+        let start = if preview {
+            None
+        } else {
+            conn.query_row(
+                "SELECT substr(body, 1, ?1) FROM markdown_data WHERE filename = ?2",
+                rusqlite::params![PAGE_START as i64, self.filename],
+                |row| row.get(0),
+            )?
+        };
+        Ok(Match {
             title,
             kind: self.kind(),
-            preview: preview::original(&self.filename, &self.fields).is_some(),
+            preview,
+            start,
             filename: self.filename,
             source: self.source,
             updated: self.updated,
             hits: Vec::new(),
-        }
+        })
     }
 
     /// Notes without a title of their own have their path as title. Show the
@@ -531,5 +546,8 @@ mod tests {
 
         let found = search_files(&db, &Input::parse("alex_k"), None).unwrap();
         assert_eq!(found.matches[0].hits[0].text, "people:alex_k");
+
+        let found = search_files(&db, &Input::parse("outage"), None).unwrap();
+        assert_eq!(found.matches[0].start.as_deref(), Some("# ENG-1 Big outage\n"));
     }
 }

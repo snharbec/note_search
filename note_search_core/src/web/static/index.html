@@ -672,6 +672,41 @@
         font-size: 24px;
         line-height: 1.2;
       }
+      /* The start of a text, laid out 5 times as large and scaled down. */
+      .match-page {
+        width: 76px;
+        height: 98px;
+        overflow: hidden;
+        border: 1px solid var(--ns-border);
+        background: white;
+      }
+      .match-page > div {
+        width: 380px;
+        height: 490px;
+        padding: 26px;
+        overflow: hidden;
+        transform: scale(0.2);
+        transform-origin: 0 0;
+        font-size: 14px;
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+      }
+      .match-page > div,
+      .match-page > div * {
+        background: none;
+        color: #1f2933;
+      }
+      .match-page > div > * {
+        margin: 0 0 10px;
+      }
+      .match-page :is(h1, h2, h3, h4) {
+        font-size: 20px;
+        line-height: 1.2;
+        color: #1d6fa5;
+      }
+      .match-page .plain-text {
+        font-size: 11px;
+      }
       .match-preview img {
         max-width: 76px;
         max-height: 98px;
@@ -974,7 +1009,8 @@
         .result-head > :last-child {
           display: none;
         }
-        .match-preview img {
+        .match-preview img,
+        .match-page {
           max-width: 56px;
         }
         .content {
@@ -1735,7 +1771,8 @@
           image.setAttribute("loading", "lazy");
           image.src = previewURL(m.filename);
           picture.appendChild(image);
-        } else showIcon();
+        } else if ((m.start || "").trim()) picture.appendChild(textPage(m));
+        else showIcon();
 
         return el(
           "div",
@@ -1842,6 +1879,22 @@
           node.replaceWith(...parts);
         }
         return marks;
+      }
+
+      // A small page with the start of a note, mail or code file.
+      function textPage(m) {
+        const page = el("div");
+        if (m.type === "code") {
+          page.appendChild(el("div", { class: "plain-text", text: m.start }));
+        } else if (typeof DOMPurify !== "undefined") {
+          // Only text: pictures and the like would be loaded for every result.
+          const html = DOMPurify.sanitize(marked.parse(m.start), {
+            FORBID_TAGS: ["img", "picture", "video", "audio", "iframe", "svg", "style", "input"],
+            FORBID_ATTR: ["style", "id", "class", "href", "background"],
+          });
+          page.appendChild(document.createRange().createContextualFragment(html));
+        }
+        return el("div", { class: "match-page", "aria-hidden": "true" }, page);
       }
 
       // The image itself, or the first page of a document.
