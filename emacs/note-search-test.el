@@ -699,6 +699,58 @@
       (insert "user@host")
       (should-not (note-search-at-capf)))))
 
+(ert-deftest note-search-test-at-later-word ()
+  (let ((note-search--names-cache '("alex kleschenkow" "klee" "gabi_haas" "eng-47" "x (y)")))
+    (cl-flet ((all (s) (all-completions s #'note-search--at-table)))
+      (should (equal (all "kle") '("klee" "kleschenkow (alex kleschenkow)")))
+      (should (equal (all "Haas") '("Haas (gabi_haas)")))
+      (should (equal (all "47") '("47 (eng-47)")))
+      (should-not (all "eschen"))
+      (should (equal (all "kleschenkow (alex kleschenkow)") '("kleschenkow (alex kleschenkow)")))
+      ;; Styles that match anywhere ask with an empty string: no name twice.
+      (should (equal (all "") note-search--names-cache)))
+    (should (equal (note-search--alias-name "x (y)") "x (y)"))
+    (should (equal (note-search--alias-name "Haas (gabi_haas)") "gabi_haas"))
+    (should (equal (note-search--alias-name "Klee") "klee"))
+    (with-temp-buffer
+      (insert "@kles")
+      (let ((res (note-search-at-capf)) (choice "kleschenkow (alex kleschenkow)"))
+        (delete-region (nth 0 res) (nth 1 res))
+        (insert choice)
+        (funcall (plist-get (nthcdr 3 res) :exit-function) choice 'finished)
+        (should (equal (buffer-string) "[[alex kleschenkow]]"))))))
+
+(ert-deftest note-search-test-parse-names ()
+  (should (equal (note-search--parse-names
+                  '("/n/Gabi_Haas.md\tperson\t" "/m/main.c\tcode\tc" "/n/code.md\tcode\t"
+                    "/j/gabi_haas.md\t\t"))
+                 '("gabi_haas" "code"))))
+
+(ert-deftest note-search-test-tag-capf ()
+  (let ((note-search-sources '("notes")) note-search--tags-cache used)
+    (cl-letf (((symbol-function 'note-search-tags)
+               (lambda () (setq used note-search-sources) '("audi" "Project/TSE"))))
+      (dolist (case '(("#au" "audi") ("x (#project/t" "project/tSE") ("type: \"#AU" "AUdi")
+                      ("a#au") ("http://x/#au") ("# au") ("## ")))
+        (with-temp-buffer
+          (insert (car case))
+          (let ((res (note-search-tag-capf)))
+            (should (equal (and res (all-completions (buffer-substring (nth 0 res) (nth 1 res))
+                                                     (nth 2 res)))
+                           (cdr case))))))
+      (with-temp-buffer
+        (insert "#project/tSE")
+        (funcall (plist-get (nthcdr 3 (note-search-tag-capf)) :exit-function) "project/tSE" 'finished)
+        (should (equal (buffer-string) "#Project/TSE")))
+      (should-not used)
+      (should (equal note-search-sources '("notes")))
+      (with-temp-buffer
+        (insert "```c\n#au\n```\n")
+        (markdown-mode)
+        (font-lock-ensure)
+        (goto-char 9)
+        (should-not (note-search-tag-capf))))))
+
 (ert-deftest note-search-test-query-capf ()
   (let ((note-search--names-cache '("emacs" "project x"))
         (note-search--query-tags '("tool" "tool/emacs")))
