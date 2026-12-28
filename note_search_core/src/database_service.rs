@@ -116,6 +116,9 @@ pub struct SegmentResult {
     pub text: String,
     pub breadcrumb: String,
     pub updated: Option<i64>,
+    /// Cosine similarity to the phrase searched for, if compared by meaning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub similarity: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -173,7 +176,8 @@ impl DatabaseService {
     /// near the top of either list ranks high; one near the top of both
     /// ranks highest. For a single word, segments containing it come before
     /// those that only match by meaning. If the embedding call fails, falls
-    /// back to keyword ranking with a warning.
+    /// back to keyword ranking with a warning. Results matched by keyword get
+    /// their `similarity` too.
     pub fn search_hybrid(
         &self,
         phrase: &str,
@@ -198,10 +202,12 @@ impl DatabaseService {
             match crate::embeddings::embed_text(phrase) {
                 Ok(v) => {
                     semantic = self
-                        .search_similar_segments(&v, tags, links, CANDIDATES)?
+                        .search_similar_segments(&v, tags, links, usize::MAX)?
                         .into_iter()
                         .map(|(r, _)| r)
                         .collect();
+                    copy_similarity(&semantic, &mut keyword);
+                    semantic.truncate(CANDIDATES);
                 }
                 Err(e) => eprintln!("Warning: embedding failed, keyword ranking only: {}", e),
             }
@@ -373,6 +379,7 @@ impl DatabaseService {
                 text: row.get("text")?,
                 breadcrumb: row.get("breadcrumb")?,
                 updated: row.get("updated").ok(),
+                similarity: None,
             })
         })?;
 
@@ -430,6 +437,7 @@ impl DatabaseService {
                     text: row.get("text")?,
                     breadcrumb: row.get("breadcrumb")?,
                     updated: row.get("updated").ok(),
+                    similarity: None,
                 },
                 embedding_bytes,
             ))
@@ -437,12 +445,13 @@ impl DatabaseService {
 
         let mut scored: Vec<(SegmentResult, f32)> = Vec::new();
         for row in rows {
-            let (result, embedding_bytes) = row?;
+            let (mut result, embedding_bytes) = row?;
             if is_bare_heading(&result) {
                 continue;
             }
             let embedding = crate::embeddings::bytes_to_embedding(&embedding_bytes);
             let score = crate::embeddings::best_chunk_similarity(phrase_embedding, &embedding);
+            result.similarity = Some(score);
             scored.push((result, score));
         }
 
@@ -519,6 +528,20 @@ fn is_bare_heading(segment: &SegmentResult) -> bool {
             .lines()
             .skip(1)
             .any(|line| line.contains(char::is_alphanumeric))
+}
+
+/// Give each segment in `to` the similarity it has in `from`.
+fn copy_similarity(from: &[SegmentResult], to: &mut [SegmentResult]) {
+    let known: std::collections::HashMap<(&str, i32), Option<f32>> = from
+        .iter()
+        .map(|seg| ((seg.filename.as_str(), seg.start_line), seg.similarity))
+        .collect();
+    for seg in to {
+        seg.similarity = known
+            .get(&(seg.filename.as_str(), seg.start_line))
+            .copied()
+            .flatten();
+    }
 }
 
 /// Merge the `keyword` and `semantic` results for `phrase`, best first. One
@@ -693,6 +716,10 @@ impl SegmentResult {
                 .map(|l| l.to_string())
                 .unwrap_or_default(),
             "breadcrumb" => self.breadcrumb.clone(),
+            "similarity" => self
+                .similarity
+                .map(|s| format!("{s:.2}"))
+                .unwrap_or_default(),
             "updated" => self.updated.map(format_timestamp).unwrap_or_default(),
             _ => format!("{{{}}}", placeholder),
         }
@@ -776,6 +803,7 @@ mod tests {
             text: text.to_string(),
             breadcrumb: String::new(),
             updated: None,
+            similarity: None,
         }
     }
 
@@ -806,6 +834,16 @@ mod tests {
         assert_eq!(names("film"), ["both", "k1", "k3", "s1", "s2"]);
         assert_eq!(names(" film - "), ["both", "k1", "k3", "s1", "s2"]);
         assert_eq!(names("good film"), ["both", "k1", "s1", "s2", "k3"]);
+    }
+
+    #[test]
+    fn test_similarity_of_keyword_results() {
+        let mut close = seg("a.md", "x");
+        close.similarity = Some(0.456);
+        let mut keyword = [seg("a.md", "x"), seg("b.md", "x")];
+        copy_similarity(&[close], &mut keyword);
+        let shown = keyword.map(|s| s.formatted_string(&Some("<{similarity}>".into()), false, ""));
+        assert_eq!(shown, ["<0.46>", "<>"]);
     }
 
     #[test]

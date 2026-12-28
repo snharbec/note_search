@@ -93,12 +93,12 @@
 (ert-deftest note-search-test-search-candidate ()
   (let* ((words (note-search--highlight-regexps "ssh key"))
          (match (note-search--search-candidate
-                 "0.0320  73\t/n/it/Mac.md\tit/Mac.md > SSH Setup\t## How it works /  / Use the **KEY** / now" words))
+                 "0.0320  73\t/n/it/Mac.md\tit/Mac.md > SSH Setup\t\t## How it works /  / Use the **KEY** / now" words))
          (row (note-search--search-row match t))
          (issue (note-search--search-candidate
-                 "0.0299  5\t/j/ENG-1.md\tjira/ENG-1.md > ENG-1 - Broken login > Comments\t### [[Bob]] writes on [[2024-01-02]] at 10:00:00+0000 / hi" nil))
+                 "0.0299  5\t/j/ENG-1.md\tjira/ENG-1.md > ENG-1 - Broken login > Comments\t\t### [[Bob]] writes on [[2024-01-02]] at 10:00:00+0000 / hi" nil))
          (top (note-search--search-candidate
-               "0.0299  1\t/j/ENG-1.md\tjira/ENG-1.md\t# ENG-1 - Broken login / text" nil)))
+               "0.0299  1\t/j/ENG-1.md\tjira/ENG-1.md\t\t# ENG-1 - Broken login / text" nil)))
     (should (string-prefix-p "Mac  SSH Setup > How it works  Use the KEY now " row))
     (should (equal (get-text-property 0 'note-search-loc row) '("/n/it/Mac.md" . 73)))
     (dolist (word '("SSH" "KEY"))
@@ -118,8 +118,8 @@
                                             (note-search--list-candidate line))))
                         (lambda (action) (push action sent)))))
     (funcall step 'flush)
-    (funcall step '("0.9  1\t/n/a.md\ta.md\t# One / x" "0.8  5\t/n/b.md\tb.md\t# Only / y"))
-    (funcall step '("0.7  9\t/n/a.md\ta.md\t# Two / z" "No match"))
+    (funcall step '("0.9  1\t/n/a.md\ta.md\t\t# One / x" "0.8  5\t/n/b.md\tb.md\t\t# Only / y"))
+    (funcall step '("0.7  9\t/n/a.md\ta.md\t\t# Two / z" "No match"))
     (should (equal sent '(flush)))
     (funcall step [indicator finished])
     (should (equal (car sent) [indicator finished]))
@@ -134,6 +134,23 @@
     (funcall step [indicator finished])
     (should (equal (mapcar (lambda (row) (substring row 0 19)) (cadr sent))
                    '("2026-01-01 10:00  T" "2026-01-01 09:00  U")))))
+
+(ert-deftest note-search-test-search-similarity ()
+  (let* ((match (lambda (line similarity)
+                  (note-search--search-candidate
+                   (format "0.02  %d\t/n/a.md\ta.md\t%s\t# One / x" line similarity) nil)))
+         (rows (lambda (&rest similarities)
+                 (mapcar (lambda (row) (substring row 0 11))
+                         (note-search--search-rows
+                          (seq-map-indexed (lambda (s i) (funcall match (1+ i) s)) similarities))))))
+    (should (equal (funcall rows "0.61" "" "0.38")
+                   '(" 0.61  a  O" "           " " 0.38      ")))
+    ;; No column if nothing was compared by meaning, or by an old note_search.
+    (should (string-prefix-p "a  One" (car (funcall rows "" ""))))
+    (should (string-prefix-p "a  One" (car (funcall rows "{similarity}"))))
+    (let ((row (car (note-search--search-rows (list (funcall match 1 "0.61"))))))
+      (should (= (string-width row) (note-search--row-width)))
+      (should (equal (get-text-property 0 'note-search-loc row) '("/n/a.md" . 1))))))
 
 (ert-deftest note-search-test-parse-search ()
   (should (equal (note-search--parse-search

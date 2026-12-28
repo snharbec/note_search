@@ -104,7 +104,9 @@ words: `#`, `@` and `[[ ]]` in it do not become filters.
   but still match; one that matched is shown in place of the folder, or after the date in a wide
   window.
 - `note-search-search` shows title, heading, text and, at the right edge, the folder. Markup is left
-  out, and the text starts where a typed word is visible.
+  out, and the text starts where a typed word is visible. With `EMBEDDING_MODEL`, the dimmed number
+  in front is the similarity in meaning (at most 1.00). It doesn't decide the order alone, as
+  matching words count too, and is missing for sections that are only a heading.
 - Notes without a title of their own show their file name in readable form, JIRA issues the summary
   from their first heading, which `note-search-open-note` also searches.
 

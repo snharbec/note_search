@@ -214,6 +214,7 @@ The default output shows `[breadcrumb]` before the text, and joins a segment's i
 - `{text}` - The segment's text, header included (internal newlines joined with `" / "`)
 - `{heading_level}` - The heading level (1-4), empty for the implicit root segment
 - `{breadcrumb}` - The note's filename followed by its ancestor headers' text (own header not included)
+- `{similarity}` - With `search` and `similar`: how close the segment is in meaning to the phrase (at most `1.00`), empty if it wasn't compared (no embedding, or only a heading)
 
 ### Full-Text Search and Ranking
 
