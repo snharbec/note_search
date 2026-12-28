@@ -90,7 +90,7 @@ struct GraphResponse {
 /// Serves the notes of `selected` data sources (empty = all). With `watch`,
 /// `import` is what gets re-imported periodically.
 pub async fn start_server(
-    port: u16,
+    addr: SocketAddr,
     database: String,
     selected: Vec<String>,
     watch: bool,
@@ -101,7 +101,7 @@ pub async fn start_server(
 
     // One-line startup banner so the user can confirm the binary they're
     // running is the one that's serving and which DB it is reading.
-    eprintln!("note_search web: serving on http://0.0.0.0:{port}");
+    eprintln!("note_search web: serving on http://{addr}");
     eprintln!("  database: {}", db_service.database_path);
     eprintln!("  note_dir: {note_dir}");
 
@@ -135,7 +135,6 @@ pub async fn start_server(
         .with_state(db_service)
         .merge(preferences);
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
     println!("Web server running on http://{}", addr);
     
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
