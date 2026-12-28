@@ -228,7 +228,7 @@ Word search in `notes` and `segments` (`--text`, and plain words in `--query`) u
 
 `todos --text` and the todo side of `--query` words stay a case-insensitive substring match on the todo text and frontmatter.
 
-`note_search search "<phrase>"` goes one step further for segments. It combines the keyword ranking with meaning-based ranking (when `EMBEDDING_MODEL` is set) using reciprocal rank fusion, so a section ranks high if it's near the top of either list. Phrases of up to three words are searched by keyword only: sections with all the words or, if there are none, with any of them. Use `similar` to search by meaning with fewer words.
+`note_search search "<phrase>"` goes one step further for segments. It combines the keyword ranking with meaning-based ranking (when `EMBEDDING_MODEL` is set) using reciprocal rank fusion, so a section ranks high if it's near the top of either list. Phrases of up to three words are searched by keyword only: sections with all the words or, if there are none, with any of them. Use `similar` to search by meaning with fewer words. `--filter "status:done modified:<7d"` limits it to notes that match this [query](#syntax-elements).
 
 ### Obsidian-like Query Syntax
 

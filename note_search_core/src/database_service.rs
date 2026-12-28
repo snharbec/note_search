@@ -155,6 +155,12 @@ impl DatabaseService {
         parse_query_with(query, &self.attributes_in(query))
     }
 
+    /// Only notes that match `query`, a `--query`.
+    pub fn with_filter(self, query: &str) -> std::result::Result<Self, String> {
+        let condition = QueryBuilder::note_condition(&self.parse_query(query)?);
+        Ok(self.with_condition(Some(condition)))
+    }
+
     /// The attributes named in `query` as `attribute:value` that notes have.
     pub(crate) fn attributes_in(&self, query: &str) -> Vec<String> {
         static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([\p{L}_][\w.-]*):").unwrap());

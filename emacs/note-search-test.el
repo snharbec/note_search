@@ -152,14 +152,87 @@
       (should (= (string-width row) (note-search--row-width)))
       (should (equal (get-text-property 0 'note-search-loc row) '("/n/a.md" . 1))))))
 
+(defmacro note-search-test-with-attributes (&rest body)
+  "Run BODY with some known attributes."
+  `(let ((note-search--query-values
+          (list (list 'attributes "modified" "created" "status" "people" "Due"))))
+     ,@body))
+
+(ert-deftest note-search-test-attribute ()
+  (note-search-test-with-attributes
+   (should (equal (note-search--attribute "Status:open,done") '("status" "open" "done")))
+   (should (equal (note-search--attribute "due:<7d") '("Due" "<7d")))
+   (should (equal (note-search--attribute "status:") '("status")))
+   (dolist (word '("std::string" "http://x" "status::x" "other:x" "\"status:x\"" "status"))
+     (should-not (note-search--attribute word)))
+   (dolist (time '("modified:2026" "due:<7d" "due:last_week"))
+     (should (note-search--time-filter-p (note-search--attribute time))))
+   (dolist (value '("due:2026-12" "status:done" "status:"))
+     (should-not (note-search--time-filter-p (note-search--attribute value))))
+   (should (note-search--times-valid-p "due:>=2026-12-24,<7d,this_month"))
+   (should-not (note-search--times-valid-p "due:soon"))))
+
+(ert-deftest note-search-test-search-attributes ()
+  (note-search-test-with-attributes
+   (let ((note-search-sources nil) (note-search-result-types nil))
+     (let ((args (note-search--search-args "ssh status:open,done modified:<7d \"status:x\" people:")))
+       (should (equal (seq-take args 2) '("search" " ssh status:x")))
+       (should (equal (cadr (member "--filter" args)) "status:open,done modified:<7d")))
+     ;; A query replaces --tags and --links.
+     (let ((args (note-search--search-args "modified:<7d #a @b_c")))
+       (should (equal (car args) "notes"))
+       (should (equal (cadr (member "--query" args)) "modified:<7d #a [[b_c]]"))
+       (should-not (member "--tags" args)))
+     (should-not (note-search--search-args "status:"))
+     (should (equal (note-search--region-words "a status:done x:y") "a \"status:done\" x:y")))))
+
+(ert-deftest note-search-test-attribute-capf ()
+  (note-search-test-with-attributes
+   (cl-letf (((symbol-function 'note-search-attribute-values)
+              (lambda (attr) (if (equal attr "Due") '("2026-01-02" "2026-01-03") '("In Work" "Done" "a, b")))))
+     (pcase-dolist (`(,input ,typed ,some)
+                    '(("x status:" "" ("In_Work" "Done"))
+                      ("status:done,i" "i" ("In_Work" "Done"))
+                      ("!people:" "" ("In_Work" "Done"))
+                      ("due:" "" ("<1d" "<7d"))
+                      ("modified:<" "<" ("<1d" "<7d"))
+                      ("x :sta" "sta" ("modified:" "created:"))))
+       (with-temp-buffer
+         (insert input)
+         (let ((res (note-search--attribute-capf)))
+           (should (equal (buffer-substring (nth 0 res) (nth 1 res)) typed))
+           (should (equal (seq-take (all-completions "" (nth 2 res)) 2) some)))))
+     (let ((note-search--values-attr "status"))
+       (should (equal (all-completions "in_" #'note-search--search-values-table) '("In_Work"))))
+     (should (equal (all-completions "<3" #'note-search--times-table) '("<3d" "<3w" "<3m" "<3y" "<3h")))
+     (dolist (input '("std::st" "other:x" "word" "http://x"))
+       (with-temp-buffer
+         (insert input)
+         (should-not (note-search--attribute-capf))))
+     ;; A colon alone offers all attributes, in each search.
+     (dolist (capf '(note-search--search-capf note-search--note-capf))
+       (dolist (input '(":" "ssh key :"))
+         (with-temp-buffer
+           (insert input)
+           (should (equal (all-completions "" (nth 2 (funcall capf)))
+                          '("modified:" "created:" "status:" "people:" "Due:"))))))
+     ;; The colon that asks for a name disappears.
+     (with-temp-buffer
+       (insert "x :sta")
+       (let ((res (note-search--attribute-capf)))
+         (delete-region (nth 0 res) (nth 1 res))
+         (insert "status:")
+         (funcall (plist-get (nthcdr 3 res) :exit-function) "status:" 'finished)
+         (should (equal (buffer-string) "x status:")))))))
+
 (ert-deftest note-search-test-parse-search ()
   (should (equal (note-search--parse-search
                   "ssh #mac,os @tse key [[Harald S]] In:jira,notes type:mail a#b x:y")
                  '(:phrase "ssh key a#b x:y" :tags ("mac" "os") :links ("tse" "Harald S")
-                   :sources ("jira" "notes") :types ("mail"))))
+                   :sources ("jira" "notes") :types ("mail") :attributes nil)))
   ;; Filters without a value, as while typing them.
   (should (equal (note-search--parse-search "word # in: type:")
-                 '(:phrase "word" :tags nil :links nil :sources nil :types nil))))
+                 '(:phrase "word" :tags nil :links nil :sources nil :types nil :attributes nil))))
 
 (ert-deftest note-search-test-search-args ()
   (let ((note-search-sources '("notes")) (note-search-result-types nil))
@@ -350,9 +423,39 @@
   (should (equal (note-search--note-filter
                   "Weekly #A,b @Alex_K [[My Note]] in:jira,notes type:Bug !people:x")
                  '(:input "Weekly #a #b @alex_k @my_note type:bug !people:x"
-                   :sources ("jira" "notes") :types nil)))
+                   :sources ("jira" "notes") :types nil :choices nil :times nil)))
   (should (equal (note-search--note-filter "type:mail,Bug in: #")
-                 '(:input "" :sources nil :types ("mail" "bug")))))
+                 '(:input "" :sources nil :types ("mail" "bug") :choices nil :times nil)))
+  (note-search-test-with-attributes
+   (should (equal (note-search--note-filter
+                   "x status:Open,done people:al !status:a,b modified:<7d,today !due:last_week due:<3 created:")
+                  '(:input "x people:al !status:a !status:b created:" :sources nil :types nil
+                    :choices (("status:open" "status:done"))
+                    :times ("modified:<7d,today" "!Due:last_week"))))))
+
+(ert-deftest note-search-test-note-picker-attributes ()
+  (note-search-test-with-attributes
+   (let ((note-search-sources nil) (note-search-result-types nil)
+         (note-search-notes-directory "/n")
+         note-search--note-cache note-search--note-current calls)
+     (cl-letf (((symbol-function 'note-search--lines)
+                (lambda (&rest args)
+                  (push (cadr (member "--query" args)) calls)
+                  '("2026-01-01 10:00\t/n/1.md\tA\t[]\t[]\t{\"status\":\"Open\"}"
+                    "2026-01-01 10:00\t/n/2.md\tB\t[]\t[]\t{\"status\":\"In Work\"}"
+                    "2026-01-01 10:00\t/n/3.md\tC\t[]\t[]\t{\"status\":\"Done\"}"))))
+       (let* ((minibuffer-completion-table #'note-search--note-table)
+              (count (lambda (input)
+                       (let ((all (let ((completion-styles '(substring)))
+                                    (note-search--note-style-all
+                                     input minibuffer-completion-table nil (length input)))))
+                         (when (consp all) (setcdr (last all) nil))
+                         (length all)))))
+         (should (= (funcall count "status:open,in_work") 2))
+         (should (= (funcall count "modified:<7") 3))
+         (should (= (funcall count "!modified:<7d status:done") 1))
+         (should (= (funcall count "modified:soon") 0))
+         (should (equal (nreverse calls) '(nil " -modified:<7d"))))))))
 
 (ert-deftest note-search-test-note-picker-filters ()
   (let ((note-search-sources '("notes")) (note-search-result-types '("meeting"))
@@ -397,6 +500,15 @@
       (note-search-switch-to-segments)
       (should (equal got '("x #a ([type:mail] OR [type:bug])" ("jira") t)))
       (should (equal note-search-sources '("notes"))))))
+
+(ert-deftest note-search-test-switch-to-segments-keeps-attributes ()
+  (note-search-test-with-attributes
+   (let (got)
+     (cl-letf (((symbol-function 'minibuffer-contents-no-properties)
+                (lambda () "x status:open,in_work !status:done modified:<7d"))
+               ((symbol-function 'note-search--leave-picker) (lambda (_f query) (setq got query))))
+       (note-search-switch-to-segments)
+       (should (equal got "x -[status:done] ([status:open] OR [status:in work]) modified:<7d"))))))
 
 (ert-deftest note-search-test-segment-query ()
   (should (equal (note-search--segment-query "@tse  type:meeting people:harald_st !draft #a/b gabl")

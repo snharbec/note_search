@@ -92,9 +92,11 @@ name that `@` cannot hold, such as one with spaces, is inserted as `[[name]]`.
 | `@note`, `@my_note` | sections that link to the note; `_` also stands for a space (or write `[[my note]]`) |
 | `in:jira`, `in:notes,jira` | these data sources, instead of the selected ones |
 | `type:meeting`, `type:mail,document` | these types, instead of the selected ones |
+| `status:done`, `status:open,done`, `people:alex_k` | notes with one of these values of any other attribute. Only names of attributes count, so `std::string` is text, as is anything in quotes (`"status:done"`) |
+| `modified:<7d`, `created:2026-12`, `due:last_week` | notes with this time, see [Syntax Elements](README.md#syntax-elements) |
 
 All filters must match. Without other words they list the matching notes, newest first. `TAB`
-completes the values. `C-c ?` shows or hides a help
+completes the values, and after a single `:` the names of the attributes. `C-c ?` shows or hides a help
 window with the syntax, the keys and your sources and types. Selected text is searched as plain
 words: `#`, `@` and `[[ ]]` in it do not become filters.
 
@@ -118,7 +120,7 @@ name from anywhere in the notes directory; case does not matter and `_` equals a
 are highlighted and can be followed too, which markdown-mode alone does not do.
 
 The same filters work in `note-search-open-note`. There, part of a tag, note name or type is enough,
-`key:value` matches any other frontmatter field, and `!` in front negates a word or filter other
+as is part of the value of any other frontmatter field in `key:value`, and `!` in front negates a word or filter other
 than `in:`.
 
 ### Sources and types

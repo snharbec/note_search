@@ -100,6 +100,10 @@ enum Commands {
         #[arg(long = "type", value_name = "TYPE,...", value_delimiter = ',')]
         types: Vec<String>,
 
+        /// Only sections of notes that match this query, in the syntax of `notes --query`
+        #[arg(long = "filter", value_name = "QUERY")]
+        filter: Option<String>,
+
         /// Maximum number of results (default: 10)
         #[arg(long = "limit", default_value = "10")]
         limit: usize,
@@ -499,6 +503,7 @@ fn main() {
             tags,
             links,
             types,
+            filter,
             limit,
             format,
             absolute_path,
@@ -508,6 +513,7 @@ fn main() {
                 tags,
                 links,
                 types,
+                filter.as_deref(),
                 *limit,
                 format,
                 *absolute_path,
