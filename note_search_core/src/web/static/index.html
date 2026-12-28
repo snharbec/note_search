@@ -635,31 +635,64 @@
         cursor: row-resize;
         background: var(--ns-border);
       }
-      /* On wide screens the preview is next to the results. */
-      @media (min-width: 1300px) {
-        .results-mode .graph-split {
-          flex-direction: row;
-        }
-        .results-mode .graph-preview-pane {
-          flex-basis: var(--pane-width, 46%);
-          max-width: 70%;
-          border-top: 0;
-        }
-        .results-mode .graph-resizer {
-          width: 6px;
-          height: auto;
-          cursor: col-resize;
-        }
+      /* The preview is next to the results or below them, see placePreview(). */
+      :root[data-preview="right"] .results-mode .graph-split {
+        flex-direction: row;
       }
-      @media (min-width: 1300px) and (max-width: 1799px) {
-        .result-head,
-        .match {
+      :root[data-preview="right"] .results-mode .graph-preview-pane {
+        flex-basis: var(--pane-width, 46%);
+        max-width: 70%;
+        border-top: 0;
+      }
+      :root[data-preview="right"] .results-mode .graph-resizer {
+        width: 6px;
+        height: auto;
+        cursor: col-resize;
+      }
+      :root[data-preview="hidden"] .results-mode .graph-preview-pane,
+      :root[data-preview="hidden"] .results-mode .graph-resizer {
+        display: none;
+      }
+      @media (max-width: 1799px) {
+        :root[data-preview="right"] .result-head,
+        :root[data-preview="right"] .match {
           grid-template-columns: 76px minmax(0, 1fr) 84px;
         }
-        .match > :last-child,
-        .result-head > :last-child {
+        :root[data-preview="right"] .match > :last-child,
+        :root[data-preview="right"] .result-head > :last-child {
           display: none;
         }
+      }
+      .found-title .preview-places {
+        display: flex;
+        margin-left: auto;
+      }
+      .found-title select + .preview-places {
+        margin-left: 0;
+      }
+      .preview-places button {
+        width: 30px;
+        height: 28px;
+        margin: 0;
+        padding: 0;
+        border: 1px solid var(--ns-border);
+        border-radius: 4px;
+        background: var(--ns-surface);
+        color: var(--ns-text-muted);
+        font-size: 15px;
+        line-height: 1;
+        cursor: pointer;
+      }
+      .preview-places button[aria-pressed="true"] {
+        background: var(--ns-accent);
+        color: var(--ns-link);
+      }
+      :root[data-sidebar="hidden"] .app {
+        grid-template-columns: 0 minmax(0, 1fr);
+      }
+      :root[data-sidebar="hidden"] .sidebar {
+        visibility: hidden;
+        border: 0;
       }
       .graph-resizer:hover,
       .graph-resizer.dragging {
@@ -1226,8 +1259,12 @@
         .app {
           grid-template-columns: minmax(0, 1fr);
         }
-        .sidebar {
-          display: none;
+        .sidebar,
+        #sidebar-toggle {
+          display: none !important;
+        }
+        :root[data-sidebar="hidden"] .app {
+          grid-template-columns: minmax(0, 1fr);
         }
         .topbar .search-button {
           width: 80px;
@@ -1269,11 +1306,12 @@
           </div>
           <button type="button" id="reset" class="reset-button">Reset ↺</button>
         </form>
+        <button id="sidebar-toggle" class="theme-toggle" aria-label="Left panel">◧</button>
         <button
           id="help-open"
           class="theme-toggle"
-          aria-label="Search syntax"
-          title="Search syntax (?)"
+          aria-label="Search syntax and shortcuts"
+          title="Search syntax and shortcuts (?)"
         >
           ?
         </button>
@@ -1365,7 +1403,7 @@
     </dialog>
 
     <dialog id="help" class="preferences syntax-help" aria-labelledby="help-title">
-      <h2 id="help-title">Search syntax</h2>
+      <h2 id="help-title">Search syntax and shortcuts</h2>
       <p>
         Everything typed must apply. Click an example to add it to the search. While you type a
         <code>#tag</code>, <code>@note</code> or filter, a list completes it: <kbd>↑</kbd>
@@ -2131,6 +2169,88 @@
       }
 
       let selectMatch = null; // moves the selection of the shown list
+      let selectedMatch = null; // gives the selected one
+      let loadPreview = null; // shows it in the preview
+
+      // ---------- Place of the preview and shortcuts ----------
+      // "right", "bottom" or "hidden" if chosen; otherwise wide windows have
+      // the preview on the right.
+      const PLACES = { right: ["◨", "KeyR"], bottom: ["⬓", "KeyB"] };
+      const wide = matchMedia("(min-width: 1300px)");
+      const previewPlace = () =>
+        localStorage.getItem("ns-preview-place") || (wide.matches ? "right" : "bottom");
+      function placePreview() {
+        document.documentElement.dataset.preview = previewPlace();
+        for (const b of $$(".preview-places button"))
+          b.setAttribute("aria-pressed", String(b.dataset.place === previewPlace()));
+      }
+      wide.addEventListener("change", placePreview);
+      placePreview();
+      function togglePreview(place) {
+        const before = previewPlace();
+        localStorage.setItem("ns-preview-place", before === place ? "hidden" : place);
+        placePreview();
+        if (before === "hidden" && loadPreview) loadPreview();
+      }
+      const shortcut = (key) =>
+        (navigator.platform.startsWith("Mac") ? "⌥" : "Alt+") + key.replace("Key", "");
+      function toggleSidebar(hide) {
+        localStorage.setItem("ns-sidebar", hide ? "hidden" : "");
+        document.documentElement.dataset.sidebar = hide ? "hidden" : "";
+        $("#sidebar-toggle").setAttribute("aria-pressed", String(!hide));
+      }
+      const sidebarHidden = () => localStorage.getItem("ns-sidebar") === "hidden";
+      toggleSidebar(sidebarHidden());
+      $("#sidebar-toggle").title = `Left panel on or off (${shortcut("KeyS")})`;
+      $("#sidebar-toggle").addEventListener("click", () => toggleSidebar(!sidebarHidden()));
+      function placeButtons() {
+        const buttons = Object.entries(PLACES).map(([place, [icon, key]]) =>
+          el("button", {
+            text: icon,
+            title: `Preview ${place === "right" ? "on the right" : "at the bottom"} on or off (${shortcut(key)})`,
+            "aria-label": `Preview ${place === "right" ? "on the right" : "at the bottom"}`,
+            "aria-pressed": String(place === previewPlace()),
+            "data-place": place,
+            onclick: () => togglePreview(place),
+          }),
+        );
+        return el("div", { class: "preview-places" }, ...buttons);
+      }
+
+      // The file that is open or selected in the results.
+      function currentFile() {
+        if (history.state?.view === "note") return history.state.filename;
+        return $(".match.selected") ? selectedMatch().filename : null;
+      }
+      const SHORTCUTS = {
+        KeyS: ["show or hide the left panel", () => toggleSidebar(!sidebarHidden())],
+        KeyR: ["show or hide the preview on the right", () => togglePreview("right")],
+        KeyB: ["show or hide the preview at the bottom", () => togglePreview("bottom")],
+        KeyD: [
+          "show the selected file in its directory",
+          () => {
+            const filename = currentFile();
+            if (!filename) return;
+            if (onServer) openOutside("/api/reveal", { filename });
+            else $("#status-text").textContent = "Only possible on the computer the server runs on";
+          },
+        ],
+        KeyO: [
+          "open the selected file",
+          () => {
+            if (history.state?.view !== "note" && currentFile()) openNote(currentFile());
+          },
+        ],
+      };
+      // With Alt everywhere, without it where nothing is typed.
+      document.addEventListener("keydown", (e) => {
+        const typing = e.target.closest?.("input, textarea, select");
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.repeat || $("dialog[open]")) return;
+        if (!SHORTCUTS[e.code] || (typing && !e.altKey)) return;
+        e.preventDefault();
+        closeAutocomplete();
+        SHORTCUTS[e.code][1]();
+      });
 
       const restriction = () => ({
         days: $("#days").value,
@@ -2186,7 +2306,7 @@
         const list = el(
           "div",
           { class: "results-pane", tabindex: "0", "aria-label": "Results" },
-          el("div", { class: "found-title" }, title, orderChoice(q)),
+          el("div", { class: "found-title" }, title, orderChoice(q), placeButtons()),
           el(
             "div",
             { class: "result-head" },
@@ -2207,7 +2327,8 @@
         let selected = -1;
         const select = (index, hit) => {
           if (index < 0 || index >= rows.length) return;
-          if (index !== selected || hit) showPreview(pane, matches[index], pattern, hit);
+          const shown = previewPlace() !== "hidden";
+          if (shown && (index !== selected || hit)) showPreview(pane, matches[index], pattern, hit);
           if (selected >= 0) rows[selected].classList.remove("selected");
           selected = index;
           rows[index].classList.add("selected");
@@ -2240,6 +2361,8 @@
           e.preventDefault();
         });
         selectMatch = (delta) => select(selected + delta);
+        selectedMatch = () => matches[selected];
+        loadPreview = () => showPreview(pane, matches[selected], pattern);
         content.appendChild(split);
         select(kept ? kept.selected : 0);
         list.scrollTop = kept ? kept.top : 0;
@@ -2459,6 +2582,7 @@
               folderButton(m.filename),
               el("button", {
                 text: "Open",
+                title: `Show the whole file (${shortcut("KeyO")})`,
                 onclick: () => openNote(m.filename),
               }),
             ),
@@ -2937,7 +3061,7 @@
         if (!onServer) return null;
         return el("button", {
           text: "Show in folder",
-          title: "Show this file in its folder on this computer",
+          title: `Show this file in its folder on this computer (${shortcut("KeyD")})`,
           onclick: () => openOutside("/api/reveal", { filename }),
         });
       }
@@ -3608,6 +3732,21 @@
             ),
           );
         }
+        text.append(
+          el("h3", { text: "Shortcuts" }),
+          el(
+            "table",
+            {},
+            ...[
+              ["↑ ↓", "select a result, also while typing"],
+              ...Object.entries(SHORTCUTS).map(([key, [meaning]]) => [shortcut(key), meaning]),
+              ["?", "this help, where nothing is typed"],
+            ].map(([key, meaning]) =>
+              el("tr", {}, el("td", {}, el("kbd", { text: key })), el("td", { text: meaning })),
+            ),
+          ),
+          el("p", { text: `Outside the search field, the letter is enough, without ${shortcut("")}.` }),
+        );
         $("#help").showModal();
       }
       const MODE_NAMES = { content: "Content", files: "File names", query: "query" };

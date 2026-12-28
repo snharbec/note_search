@@ -715,7 +715,7 @@ note_search web --host 127.0.0.1
 note_search web --watch
 ```
 
-The page is laid out like a desktop search: search box on top, the *Refine* panel on the left, categories (notes, documents, images, ...) above the result list, and a preview of the selected file below it, or next to it in windows from 1300 pixels wide. *Search in* offers:
+The page is laid out like a desktop search: search box on top, the *Refine* panel on the left, categories (notes, documents, images, ...) above the result list, and a preview of the selected file below it, or next to it in windows from 1300 pixels wide (`◨` and `⬓` above the results move or hide it). *Search in* offers:
 
 - **Content** — sections that contain the words; from four words on, those that best match the words and, with `EMBEDDING_MODEL`, the meaning, like `note_search search` and `SPC n /` in Emacs. Limit it with `#tag`, `@note` or `[[note]]`, `in:source`, `type:document`, `modified:<7d` and any other `attribute:value`.
 - **File names** — files where every word is part of the path, title, `#tag`, `@link` or an attribute (`people:alex`), newest first, like `note-search-open-note` in Emacs. `!word` leaves files out. The filters of *Content* work here too, but a part of an attribute's value is enough.
@@ -728,6 +728,16 @@ The categories show how many files match. *All* lists the best three of each, co
 The panel on the left also limits a search to files *changed* in the last days (for JIRA issues, when the issue was changed) and to those with a type, person or tag; all ticked ones must apply. The numbers are missing for searches from four words on. Results can be sorted newest first. Before a search, the page shows open todos and the latest notes and documents.
 
 Each result shows the file name, the matching text (for code, the matching lines with their numbers) and a picture: the image itself, or the first page of a PDF, Word or Excel file (also for a note converted from a file next to it). For notes, mails and code it is a small page with the start of the text. `◀` `▶` in the preview go through the marked words, `↑` `↓` select another result, and a double click or *Open* shows the whole file. *Show in folder* selects the file in Finder (elsewhere it opens the folder), for a converted note the document it came from. *Edit in Emacs* opens a note or code file at the match in the running Emacs (needs `emacsclient` and `M-x server-start` or a daemon). Both are only offered on the computer the server runs on.
+
+Shortcuts, also while typing in the search box (elsewhere the letter alone is enough):
+
+| Keys | Action |
+|---|---|
+| `Alt+S` (`⌥S`) | Show or hide the panel on the left (also `◧` at the top) |
+| `Alt+R` (`⌥R`) | Show or hide the preview on the right |
+| `Alt+B` (`⌥B`) | Show or hide the preview at the bottom |
+| `Alt+D` (`⌥D`) | Show the selected file in its directory |
+| `Alt+O` (`⌥O`) | Open the selected file |
 
 The page needs no internet connection: its libraries and fonts are part of the program (licenses at `/static/LICENSES.txt`). Only pictures that a note links to on other sites are loaded from there.
 
