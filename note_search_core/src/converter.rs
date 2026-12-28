@@ -63,7 +63,7 @@ pub fn convert_web_page(url: &str) -> Result<(String, NoteMetadata), Box<dyn Err
 
 /// Convert a local document to markdown. When `use_vision` is set, PDFs are
 /// transcribed page-by-page by a local vision-language model instead of
-/// `lopdf`'s flat text extraction (see `pdf_vision::convert_pdf_vision`) -
+/// plain text extraction (see `pdf_vision::convert_pdf_vision`) -
 /// every other format is unaffected.
 pub fn convert_document(path: &Path, use_vision: bool) -> Result<(String, NoteMetadata), Box<dyn Error>> {
     let extension = path
@@ -325,40 +325,32 @@ fn push_paragraph_text(children: &[ParagraphChild], text: &mut String) {
     }
 }
 
-/// Convert PDF to markdown
+/// Convert PDF to markdown, with a section per page as `import` has them
 fn convert_pdf(path: &Path) -> Result<(String, Option<String>), Box<dyn Error>> {
-    let doc = lopdf::Document::load(path)?;
+    Ok(pdf_markdown(crate::document_parser::pdf_pages(path)?))
+}
+
+/// Markdown and title for (heading, text) of a PDF's pages. A short first
+/// line of the first page is the title.
+fn pdf_markdown(pages: Vec<(String, String)>) -> (String, Option<String>) {
     let mut markdown = String::new();
     let mut title = None;
-    let mut is_first_text = true;
-
-    // Get page numbers and extract text
-    let pages: Vec<u32> = doc.get_pages().keys().copied().collect();
-
-    for (page_num, page_id) in pages.iter().enumerate() {
-        // Create a vector with the page ID for extract_text
-        let page_ids = vec![*page_id];
-        if let Ok(text) = doc.extract_text(&page_ids) {
-            let trimmed_text = text.trim();
-            if !trimmed_text.is_empty() {
-                // Try to identify title from first page's first paragraph
-                if is_first_text && page_num == 0 {
-                    let first_para = trimmed_text.lines().next().unwrap_or("").trim();
-                    if !first_para.is_empty() && first_para.len() < 200 {
-                        title = Some(first_para.to_string());
-                        markdown.push_str(&format!("# {}\n\n", first_para));
-                    } else {
-                        markdown.push_str(&format!("{}\n\n", trimmed_text));
-                    }
-                    is_first_text = false;
-                } else {
-                    markdown.push_str(&format!("{}\n\n", trimmed_text));
-                }
+    for (index, (heading, text)) in pages.iter().enumerate() {
+        let mut text = text.trim();
+        if index == 0 {
+            let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
+            let first = first.trim();
+            if !first.is_empty() && first.len() < 200 {
+                title = Some(first.to_string());
+                markdown.push_str(&format!("# {}\n\n", first));
+                text = rest.trim();
             }
         }
+        if !text.is_empty() {
+            markdown.push_str(&format!("## {}\n\n{}\n\n", heading, text));
+        }
     }
-
-    Ok((markdown, title))
+    (markdown, title)
 }
 
 /// Convert HTML file to markdown
@@ -1312,6 +1304,24 @@ pub fn convert_github_url(url: &str) -> Result<(String, NoteMetadata), Box<dyn s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_pdf_markdown_keeps_all_of_the_first_page() {
+        let page = |heading: &str, text: &str| (heading.to_string(), text.to_string());
+        assert_eq!(
+            pdf_markdown(vec![page("Page 1", "Manual\nVersion 1\n"), page("Page 3", "Text")]),
+            (
+                "# Manual\n\n## Page 1\n\nVersion 1\n\n## Page 3\n\nText\n\n".to_string(),
+                Some("Manual".to_string())
+            )
+        );
+        let long = "x".repeat(200);
+        assert_eq!(
+            pdf_markdown(vec![page("Page 1", &long)]),
+            (format!("## Page 1\n\n{long}\n\n"), None)
+        );
+        assert_eq!(pdf_markdown(Vec::new()), (String::new(), None));
+    }
 
     #[test]
     fn test_is_url() {

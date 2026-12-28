@@ -356,7 +356,7 @@ fn split_keywords(text: &str) -> Vec<String> {
 }
 
 /// One section per page.
-fn pdf_pages(path: &Path) -> Result<Vec<Section>, Box<dyn Error>> {
+pub(crate) fn pdf_pages(path: &Path) -> Result<Vec<Section>, Box<dyn Error>> {
     let pages: Vec<String> = match find_program("pdftotext") {
         Some(program) => run(Command::new(program).args(["-enc", "UTF-8"]).arg(path).arg("-"))?
             .split('\u{c}')

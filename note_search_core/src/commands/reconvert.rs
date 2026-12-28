@@ -9,7 +9,7 @@ use std::process;
 /// `created`, `source`, and any fields the user added by hand) is kept
 /// verbatim - only the markdown body is replaced. When `use_vision` is set,
 /// PDF sources are transcribed by a local vision-language model instead of
-/// `lopdf`'s flat text extraction (see `pdf_vision::convert_pdf_vision`).
+/// plain text extraction (see `pdf_vision::convert_pdf_vision`).
 pub fn handle_reconvert(input: &str, use_vision: bool) {
     let input_path = Path::new(input);
 
