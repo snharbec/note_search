@@ -74,7 +74,8 @@ Three layers, used identically by the CLI and the web server:
    links, attributes, text, date range, sort, etc.) built either from a `QueryExpr` or directly
    from individual CLI flags. `DateRange` handles relative ranges (`today`, `this_week`, ...) by
    converting to concrete `YYYYMMDD` bounds.
-   `modified:` is implemented in `modified.rs`, for the query syntax and for the web page's searches.
+   `attribute:value` without brackets needs the known attribute names, so use
+   `DatabaseService::parse_query`, not `parse_query`. Times (`modified:<7d`) are in `attribute_time.rs`.
 3. **`query_builder.rs`** — `QueryBuilder` turns `SearchCriteria` into parameterized SQL
    (`build_query`) against the two SQLite tables below.
 

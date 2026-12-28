@@ -1,7 +1,6 @@
 use crate::attribute_pair::AttributePair;
 use crate::commands::args::{CommonSearchArgs, TodoSearchArgs};
 use crate::database_service::{with_relaxed_fallback, DatabaseService};
-use crate::query_parser::parse_query;
 use crate::search_criteria::{
     normalize_date, DateComparison, DateRange, DueDateCriteria, SearchCriteria, SortOrder,
 };
@@ -140,7 +139,7 @@ pub fn build_todo_criteria(args: &TodoSearchArgs, database: &str) -> SearchCrite
     // (priority, due date, date range, sort, open/closed) still apply on top
     // of it.
     if let Some(query_str) = &args.common.query {
-        match parse_query(query_str) {
+        match DatabaseService::new(database).parse_query(query_str) {
             Ok(expr) => {
                 criteria.query_expr = Some(expr);
             }
@@ -229,7 +228,7 @@ pub fn build_note_criteria(args: &CommonSearchArgs, database: &str) -> SearchCri
     // --tags/--links/--attributes/--text/--search-body flags. Other filters
     // (date range, sort) still apply on top of it.
     if let Some(query_str) = &args.query {
-        match parse_query(query_str) {
+        match DatabaseService::new(database).parse_query(query_str) {
             Ok(expr) => {
                 criteria.query_expr = Some(expr);
             }

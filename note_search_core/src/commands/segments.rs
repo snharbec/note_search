@@ -2,7 +2,6 @@ use crate::database_service::with_relaxed_fallback;
 use crate::DatabaseService;
 use crate::commands::args::SegmentSearchArgs;
 use crate::commands::search::{parse_comma_separated, parse_key_value_pairs};
-use crate::query_parser::parse_query;
 use crate::search_criteria::{SearchCriteria, SortOrder};
 
 use std::collections::HashSet;
@@ -76,7 +75,7 @@ pub fn build_segment_criteria(args: &SegmentSearchArgs, database: &str) -> Searc
     // If --query is provided, parse it and use it instead of the individual
     // --tags/--links/--text flags. --sort still applies on top of it.
     if let Some(query_str) = &args.query {
-        match parse_query(query_str) {
+        match DatabaseService::new(database).parse_query(query_str) {
             Ok(expr) => {
                 criteria.query_expr = Some(expr);
             }

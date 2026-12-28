@@ -3,7 +3,10 @@
 
 use super::preview;
 use crate::database_service::{is_short, DatabaseService, SegmentResult};
-use crate::modified::{self, changed_sql};
+use crate::attribute_time::{changed_sql, is_time};
+use crate::query_builder::QueryBuilder;
+use crate::markdown_parser::stored_attribute_value;
+use crate::query_parser::attribute_values;
 use crate::sources::filter_sql;
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension};
@@ -52,9 +55,8 @@ const FACET_ATTRIBUTES: [&str; 2] = ["type", "people"];
 const FACETS_PER_GROUP: usize = 6;
 
 /// SQL on `markdown_data m` for files changed in the last `days` that have
-/// all `keys` (see `Facet::key`, separated by spaces) and fulfil the
-/// `modified:` filters of the input.
-pub fn restriction(days: Option<u32>, keys: &str, input: &Input) -> Option<String> {
+/// all `keys` (see `Facet::key`, separated by spaces) and fulfil the `others`.
+pub fn restriction(days: Option<u32>, keys: &str, others: &[String]) -> Option<String> {
     let mut conditions: Vec<String> = days
         .map(|days| format!(
             "{} >= CAST(strftime('%s', 'now') AS INTEGER) - {days} * 86400",
@@ -62,7 +64,7 @@ pub fn restriction(days: Option<u32>, keys: &str, input: &Input) -> Option<Strin
         ))
         .into_iter()
         .collect();
-    conditions.extend(input.modified.iter().filter_map(|value| modified::condition(value)));
+    conditions.extend_from_slice(others);
     for key in keys.split_whitespace() {
         let (json, path, value) = match (key.strip_prefix('#'), key.split_once(':')) {
             (Some(tag), _) => ("m.tags", "$".to_string(), tag),
@@ -181,7 +183,7 @@ pub struct Line {
 }
 
 /// What was typed, split into words and filters.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Input {
     pub words: Vec<String>,
     tags: Vec<String>,
@@ -189,13 +191,14 @@ pub struct Input {
     /// `in:a,b`: these sources instead of the selected ones.
     pub sources: Vec<String>,
     types: Vec<String>,
-    /// `modified:<7d` (see `modified::condition`), for `restriction`.
-    modified: Vec<String>,
+    /// `status:open,done`: attributes that have one of the values.
+    attributes: Vec<(String, Vec<String>)>,
 }
 
 impl Input {
-    /// A filter without a value, as while typing it, is ignored.
-    pub fn parse(input: &str) -> Self {
+    /// A filter without a value, as while typing it, is ignored. `known` are the
+    /// attributes that can be filters; `"status:done"` is a word.
+    pub fn parse(input: &str, known: &[String]) -> Self {
         static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[([^\]]+)\]\]|\S+").unwrap());
         let mut parsed = Input::default();
         for token in TOKEN.captures_iter(input) {
@@ -204,8 +207,8 @@ impl Input {
                 continue;
             }
             let word = &token[0];
-            if let Some(value) = word.strip_prefix("modified:") {
-                parsed.modified.extend((!value.is_empty()).then(|| value.to_string()));
+            if let Some(quoted) = word.strip_prefix('"').and_then(|w| w.strip_suffix('"')) {
+                parsed.words.extend((!quoted.is_empty()).then(|| quoted.to_string()));
                 continue;
             }
             let filters = [
@@ -221,15 +224,33 @@ impl Input {
                 Some((values, list)) => list.extend(
                     values.split(',').filter(|v| !v.is_empty()).map(str::to_string),
                 ),
-                None => parsed.words.push(word.to_string()),
+                None => match attribute_values(word, known) {
+                    Some((_, values)) if values.is_empty() => {}
+                    Some(attribute) => parsed.attributes.push(attribute),
+                    None => parsed.words.push(word.to_string()),
+                },
             }
         }
         parsed
     }
 
+    /// SQL for the attributes, for `restriction`. Those that `search_files`
+    /// looks for itself are left out if it is for `files`.
+    pub fn conditions(&self, files: bool) -> Vec<String> {
+        self.attributes
+            .iter()
+            .filter(|attribute| !files || all_times(attribute))
+            .map(|(name, values)| QueryBuilder::attribute_condition(name, values))
+            .collect()
+    }
+
     fn is_empty(&self) -> bool {
         *self == Input::default()
     }
+}
+
+fn all_times((name, values): &(String, Vec<String>)) -> bool {
+    values.iter().all(|value| is_time(name, value))
 }
 
 /// Files with sections that match the words, best first. Filters without words
@@ -247,7 +268,9 @@ pub fn search_content(
         return Ok(Found::default());
     }
     if input.words.is_empty() {
-        return search_files(db, input, only, limit);
+        // The attributes are part of `restriction` already.
+        let input = Input { attributes: Vec::new(), ..input.clone() };
+        return search_files(db, &input, only, limit);
     }
     let db = db.clone().with_types(&input.types);
     let conn = db.connect()?;
@@ -366,7 +389,17 @@ pub fn search_files(
     };
     let mut required = prefixed("#", &input.tags);
     required.extend(prefixed("@", &input.links));
-    let types = prefixed("type:", &input.types);
+    // One of the values is enough.
+    let mut choices = vec![prefixed("type:", &input.types)];
+    for (name, values) in input.attributes.iter().filter(|a| !all_times(a)) {
+        let stored: Vec<String> = values.iter().map(|v| stored_attribute_value(name, v)).collect();
+        let values = prefixed(&format!("{}:", name.to_lowercase()), &stored);
+        if values.len() == 1 {
+            required.extend(values);
+        } else {
+            choices.push(values);
+        }
+    }
     let mut excluded = Vec::new();
     for word in &input.words {
         match word.strip_prefix('!') {
@@ -392,7 +425,7 @@ pub fn search_files(
         let contains = |word: &String| names.contains(word) || keys.iter().any(|k| k.contains(word));
         if !required.iter().all(contains)
             || excluded.iter().any(contains)
-            || !(types.is_empty() || types.iter().any(contains))
+            || !choices.iter().all(|values| values.is_empty() || values.iter().any(contains))
         {
             continue;
         }
@@ -669,18 +702,19 @@ mod tests {
 
     #[test]
     fn test_parse_input() {
+        let known = words("modified status");
         assert_eq!(
-            Input::parse("ssh key #mac,os @my_note [[other note]] in:jira,notes type:mail modified:<7d # in: modified:"),
+            Input::parse("ssh key #mac,os @my_note [[other note]] in:jira,notes type:mail modified:<7d # in: modified: status:a,b \"status:a\" x:y", &known),
             Input {
-                words: words("ssh key"),
+                words: words("ssh key status:a x:y"),
                 tags: words("mac os"),
                 links: vec!["my_note".into(), "other note".into()],
                 sources: words("jira notes"),
                 types: words("mail"),
-                modified: words("<7d"),
+                attributes: vec![("modified".into(), words("<7d")), ("status".into(), words("a b"))],
             }
         );
-        assert!(Input::parse(" # ").is_empty());
+        assert!(Input::parse(" # ", &[]).is_empty());
     }
 
     #[test]
@@ -752,7 +786,7 @@ mod tests {
             )
             .unwrap();
         }
-        let found = search_files(&db, &Input::parse("big"), Some("image"), FILES).unwrap();
+        let found = search_files(&db, &Input::parse("big", &[]), Some("image"), FILES).unwrap();
         assert_eq!(found.matches.len(), 1);
         assert_eq!(found.matches[0].filename, "big.png");
         let counts: Vec<_> = found.counts.into_iter().collect();
@@ -792,7 +826,7 @@ mod tests {
             }
         }
         let search = |input: &str, only, limit| {
-            let found = search_content(&db, &Input::parse(input), only, limit, false).unwrap();
+            let found = search_content(&db, &Input::parse(input, &[]), only, limit, false).unwrap();
             let names: Vec<_> = found.matches.iter().map(|m| m.filename.clone()).collect();
             (names, found)
         };
@@ -836,8 +870,8 @@ mod tests {
             .unwrap();
         }
         let search = |keys: &str, newest| {
-            let db = db.clone().with_condition(restriction(None, keys, &Input::default()));
-            search_content(&db, &Input::parse("apple"), None, FILES, newest).unwrap()
+            let db = db.clone().with_condition(restriction(None, keys, &[]));
+            search_content(&db, &Input::parse("apple", &[]), None, FILES, newest).unwrap()
         };
         let all = search("", false);
         let find = |key: &str| all.facets.iter().find(|f| f.key == key).unwrap();
@@ -852,16 +886,20 @@ mod tests {
         assert_eq!(names, ["b.md", "c.md", "a.md"]); // the JIRA time is 200
 
         let recent = |days| {
-            let db = db.clone().with_condition(restriction(Some(days), "", &Input::default()));
+            let db = db.clone().with_condition(restriction(Some(days), "", &[]));
             search_files(&db, &Input::default(), None, FILES).unwrap().matches.len()
         };
         assert_eq!((recent(1), recent(40000)), (0, 6));
 
         let modified = |input: &str| {
-            let input = Input::parse(input);
-            let db = db.clone().with_condition(restriction(None, "", &input));
+            let input = Input::parse(input, &db.attributes_in(input));
+            let db = db.clone().with_condition(restriction(None, "", &input.conditions(false)));
             search_content(&db, &input, None, FILES, false).unwrap().matches.len()
         };
+        assert_eq!((modified("apple people:AL"), modified("people:Al")), (1, 1));
+        assert_eq!((modified("apple people:nobody"), modified("people:al,alex_k")), (0, 2));
+        assert_eq!((modified("jira_updated:1970"), modified("jira_updated:<7d")), (1, 0));
+        assert_eq!(modified("jira_updated:1970-01-01 people:al"), 0);
         assert_eq!((modified("apple modified:<7d"), modified("apple modified:>7d")), (0, 3));
         assert_eq!((modified("modified:>7d"), modified("apple modified:soon")), (6, 0));
     }
@@ -870,7 +908,7 @@ mod tests {
     fn test_search_files() {
         let (_dir, db) = database();
         let titles = |db: &DatabaseService, input: &str| -> Vec<String> {
-            search_files(db, &Input::parse(input), None, FILES)
+            search_files(db, &Input::parse(input, &[]), None, FILES)
                 .unwrap()
                 .matches
                 .into_iter()
@@ -885,10 +923,15 @@ mod tests {
         assert_eq!(titles(&db, "type:daily,jira"), ["Big day", "ENG-1 Big outage"]);
         assert_eq!(titles(&db.clone().with_sources(&words("jira")), ""), ["ENG-1 Big outage"]);
 
-        let found = search_files(&db, &Input::parse("alex_k"), None, FILES).unwrap();
+        let choice = Input::parse("people:alex,bob type:project", &words("people"));
+        assert_eq!(search_files(&db, &choice, None, FILES).unwrap().matches.len(), 1);
+        let nobody = Input::parse("people:bob,carl", &words("people"));
+        assert!(search_files(&db, &nobody, None, FILES).unwrap().matches.is_empty());
+
+        let found = search_files(&db, &Input::parse("alex_k", &[]), None, FILES).unwrap();
         assert_eq!(found.matches[0].hits[0].text, "people:alex_k");
 
-        let found = search_files(&db, &Input::parse("outage"), None, FILES).unwrap();
+        let found = search_files(&db, &Input::parse("outage", &[]), None, FILES).unwrap();
         assert_eq!(found.matches[0].start.as_deref(), Some("# ENG-1 Big outage\n"));
     }
 }

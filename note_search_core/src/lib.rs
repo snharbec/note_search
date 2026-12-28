@@ -1,5 +1,6 @@
 pub mod attribute_pair;
 mod code_parser;
+mod attribute_time;
 pub mod commands;
 pub mod converter;
 pub mod database_service;
@@ -9,7 +10,6 @@ pub mod embeddings;
 mod image_metadata;
 pub mod jira;
 pub mod markdown_parser;
-mod modified;
 pub mod pdf_vision;
 pub mod query_builder;
 pub mod query_parser;
