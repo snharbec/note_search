@@ -171,8 +171,9 @@ impl DatabaseService {
     /// index, any word) and - when `EMBEDDING_MODEL` is set - meaning
     /// (embedding similarity), merged with reciprocal rank fusion. A segment
     /// near the top of either list ranks high; one near the top of both
-    /// ranks highest. If the embedding call fails, falls back to keyword
-    /// ranking with a warning.
+    /// ranks highest. For a single word, segments containing it come before
+    /// those that only match by meaning. If the embedding call fails, falls
+    /// back to keyword ranking with a warning.
     pub fn search_hybrid(
         &self,
         phrase: &str,
@@ -206,7 +207,7 @@ impl DatabaseService {
             }
         }
 
-        let mut fused = fuse_rankings(&[keyword, semantic]);
+        let mut fused = rank_hybrid(phrase, keyword, semantic);
         fused.truncate(limit);
         Ok(fused)
     }
@@ -387,7 +388,8 @@ impl DatabaseService {
     /// `phrase_embedding`, optionally restricted to segments with the given
     /// tags/links (same AND-of-EXISTS semantics as `search_segments`'
     /// `--tags`/`--links`). Segments with no embedding yet are excluded, not
-    /// scored as zero. Ranking happens in Rust, not SQL - SQLite has no
+    /// scored as zero, and so are bare headings: with so little text they
+    /// come out close to any short phrase. Ranking happens in Rust, not SQL - SQLite has no
     /// vector ops, and a brute-force scan is fine at note-vault scale.
     pub fn search_similar_segments(
         &self,
@@ -436,6 +438,9 @@ impl DatabaseService {
         let mut scored: Vec<(SegmentResult, f32)> = Vec::new();
         for row in rows {
             let (result, embedding_bytes) = row?;
+            if is_bare_heading(&result) {
+                continue;
+            }
             let embedding = crate::embeddings::bytes_to_embedding(&embedding_bytes);
             let score = crate::embeddings::best_chunk_similarity(phrase_embedding, &embedding);
             scored.push((result, score));
@@ -503,6 +508,41 @@ pub fn with_relaxed_fallback<T>(
         }
     }
     Ok((results, false))
+}
+
+/// Whether `segment` is a heading with no words below it.
+fn is_bare_heading(segment: &SegmentResult) -> bool {
+    segment.heading_level.is_some()
+        && !segment
+            .text
+            .trim_start()
+            .lines()
+            .skip(1)
+            .any(|line| line.contains(char::is_alphanumeric))
+}
+
+/// Merge the `keyword` and `semantic` results for `phrase`, best first. One
+/// word says little about the meaning, so there the segments that contain it
+/// come first; the scores then only compare segments within each group.
+fn rank_hybrid(
+    phrase: &str,
+    keyword: Vec<SegmentResult>,
+    semantic: Vec<SegmentResult>,
+) -> Vec<(SegmentResult, f32)> {
+    let words = phrase
+        .split_whitespace()
+        .filter(|w| w.contains(char::is_alphanumeric))
+        .count();
+    let containing: std::collections::HashSet<(String, i32)> = keyword
+        .iter()
+        .map(|seg| (seg.filename.clone(), seg.start_line))
+        .collect();
+    let mut fused = fuse_rankings(&[keyword, semantic]);
+    if words == 1 {
+        // Stable, so each group stays best first.
+        fused.sort_by_key(|(seg, _)| !containing.contains(&(seg.filename.clone(), seg.start_line)));
+    }
+    fused
 }
 
 /// Reciprocal rank fusion of several best-first segment lists: each list
@@ -720,5 +760,74 @@ impl NoteResult {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seg(filename: &str, text: &str) -> SegmentResult {
+        SegmentResult {
+            filename: filename.to_string(),
+            start_line: 1,
+            end_line: 2,
+            heading_level: text.starts_with('#').then_some(1),
+            text: text.to_string(),
+            breadcrumb: String::new(),
+            updated: None,
+        }
+    }
+
+    #[test]
+    fn test_is_bare_heading() {
+        for text in ["# Title", "## Subtitle\n\n", "#\n- \n\n---\n", "# {{title}}\n"] {
+            assert!(is_bare_heading(&seg("a.md", text)), "{text:?}");
+        }
+        for text in ["# Title\n\nText", "# T\n- ä", "no heading", "#include <x.h>\nint a;"] {
+            assert!(!is_bare_heading(&seg("a.md", text)), "{text:?}");
+        }
+        // Code has no heading level, even if it starts with a `#`.
+        let mut code = seg("a.c", "#define X 1");
+        code.heading_level = None;
+        assert!(!is_bare_heading(&code));
+    }
+
+    #[test]
+    fn test_rank_hybrid_single_word_puts_containing_segments_first() {
+        let names = |phrase: &str| -> Vec<String> {
+            let keyword = ["k1", "both", "k3"].map(|n| seg(n, "x")).to_vec();
+            let semantic = ["s1", "s2", "both"].map(|n| seg(n, "x")).to_vec();
+            rank_hybrid(phrase, keyword, semantic)
+                .into_iter()
+                .map(|(s, _)| s.filename)
+                .collect()
+        };
+        assert_eq!(names("film"), ["both", "k1", "k3", "s1", "s2"]);
+        assert_eq!(names(" film - "), ["both", "k1", "k3", "s1", "s2"]);
+        assert_eq!(names("good film"), ["both", "k1", "s1", "s2", "k3"]);
+    }
+
+    #[test]
+    fn test_similar_segments_leaves_out_bare_headings() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::TempDir::new()?;
+        let db_path = dir.path().join("test.db");
+        let conn = Connection::open(&db_path)?;
+        crate::markdown_parser::init_database_schema(&conn)?;
+        conn.execute_batch(
+            "INSERT INTO markdown_data (filename, updated) VALUES ('a.md', 0);
+             INSERT INTO segments (filename, start_line, end_line, heading_level, text, breadcrumb)
+             VALUES ('a.md', 1, 2, 1, '# Empty', ''), ('a.md', 3, 5, 1, '# Full' || char(10) || 'Text', '');",
+        )?;
+        let vector = [1.0, 0.0];
+        conn.execute(
+            "UPDATE segments SET embedding = ?1",
+            [crate::embeddings::embedding_to_bytes(&vector)],
+        )?;
+        let results = DatabaseService::new(db_path.to_str().unwrap())
+            .search_similar_segments(&vector, &[], &[], 10)?;
+        let lines: Vec<i32> = results.iter().map(|(s, _)| s.start_line).collect();
+        assert_eq!(lines, [3]);
+        Ok(())
     }
 }

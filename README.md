@@ -27,7 +27,7 @@ note_search [OPTIONS] [COMMAND]
   - See [Note Search Options](#note-search-options) below
 - `segments`: Search for segments (header-anchored sections) in the database
   - See [Segment Search](#segment-search) below
-- `similar`: Search segments by meaning - embeds a phrase and ranks segments by cosine similarity against their stored embeddings (requires `EMBEDDING_MODEL`, and segments embedded at import time). Long segments are embedded in ~2000-character chunks and score by their best-matching chunk.
+- `similar`: Search segments by meaning - embeds a phrase and ranks segments by cosine similarity against their stored embeddings (requires `EMBEDDING_MODEL`, and segments embedded at import time). Long segments are embedded in ~2000-character chunks and score by their best-matching chunk. Headings with no text below them are left out.
   - `<PHRASE>`: Phrase to search for
   - `--tags <tag1,tag2,...>`: Restrict to segments with specified tags (all must match)
   - `--links <link1,link2,...>`: Restrict to segments with specified links (all must match)
@@ -227,7 +227,7 @@ Word search in `notes` and `segments` (`--text`, and plain words in `--query`) u
 
 `todos --text` and the todo side of `--query` words stay a case-insensitive substring match on the todo text and frontmatter.
 
-`note_search search "<phrase>"` goes one step further for segments. It combines the keyword ranking with meaning-based ranking (when `EMBEDDING_MODEL` is set) using reciprocal rank fusion, so a section ranks high if it's near the top of either list.
+`note_search search "<phrase>"` goes one step further for segments. It combines the keyword ranking with meaning-based ranking (when `EMBEDDING_MODEL` is set) using reciprocal rank fusion, so a section ranks high if it's near the top of either list. For a single word, the sections containing it come first, followed by those that only match by meaning.
 
 ### Obsidian-like Query Syntax
 
