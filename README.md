@@ -245,6 +245,7 @@ Word search in `notes` and `segments` (`--text`, and plain words in `--query`) u
 | `@name` | Synonym for `[[name]]` (link search) | `@ProjectX` |
 | `[attribute]` | Search for notes where an attribute is defined | `[status]` |
 | `[attribute:value]` | Search for notes with a specific attribute value | `[type:meeting]` |
+| `modified:value` | Changed in this time: an age (`<7d` not older than 7 days, `>1y` older; units `h`, `d`, `w`, `m` months, `y`), a day, month or year (`2026-12-24`, `2026-12`, `2026`, also after `<`, `<=`, `>`, `>=`), or `today`, `yesterday`, `this_week`, `last_month`, ... For JIRA issues the time the issue was changed, for todos that of their note | `modified:<7d` |
 | `(expr OR expr)` | Logical OR between expressions | `(bug OR feature)` |
 | `-term` / `NOT term` | Exclude matches of any term or group (`NOT` must be uppercase) | `-#archived`, `NOT [[Old]]`, `-(draft OR wip)` |
 
@@ -715,15 +716,19 @@ note_search web --watch
 
 The page is laid out like a desktop search: search box on top, the *Refine* panel on the left, categories (notes, documents, images, ...) above the result list, and a preview of the selected file below it, or next to it in windows from 1300 pixels wide. *Search in* offers:
 
-- **Content** — sections that contain the words; from four words on, those that best match the words and, with `EMBEDDING_MODEL`, the meaning, like `note_search search` and `SPC n /` in Emacs. Limit it with `#tag`, `@note` or `[[note]]`, `in:source` and `type:document`.
-- **File names** — files where every word is part of the path, title, `#tag`, `@link` or an attribute (`people:alex`), newest first, like `note-search-open-note` in Emacs. `!word` leaves files out.
+- **Content** — sections that contain the words; from four words on, those that best match the words and, with `EMBEDDING_MODEL`, the meaning, like `note_search search` and `SPC n /` in Emacs. Limit it with `#tag`, `@note` or `[[note]]`, `in:source`, `type:document` and `modified:<7d`.
+- **File names** — files where every word is part of the path, title, `#tag`, `@link` or an attribute (`people:alex`), newest first, like `note-search-open-note` in Emacs. `!word` leaves files out. The filters of *Content* work here too.
 - **Notes and todos** — the `--query` syntax.
+
+While typing `#`, `@`, `[[`, `in:`, `type:` or `modified:` (its values are described [above](#syntax-elements)), a list completes the tag, note, source, type or time. `?` next to the search box explains the syntax; its examples can be clicked.
 
 The categories show how many files match. *All* lists the best three of each, code last, and *Show all* the rest. Searches from four words on have no such numbers, as they only rank the best matches. The address of a search or an open file can be bookmarked; it doesn't include the ticked data sources.
 
 The panel on the left also limits a search to files *changed* in the last days (for JIRA issues, when the issue was changed) and to those with a type, person or tag; all ticked ones must apply. The numbers are missing for searches from four words on. Results can be sorted newest first. Before a search, the page shows open todos and the latest notes and documents.
 
 Each result shows the file name, the matching text (for code, the matching lines with their numbers) and a picture: the image itself, or the first page of a PDF, Word or Excel file (also for a note converted from a file next to it). For notes, mails and code it is a small page with the start of the text. `◀` `▶` in the preview go through the marked words, `↑` `↓` select another result, and a double click or *Open* shows the whole file. *Show in folder* selects the file in Finder (elsewhere it opens the folder), for a converted note the document it came from. *Edit in Emacs* opens a note or code file at the match in the running Emacs (needs `emacsclient` and `M-x server-start` or a daemon). Both are only offered on the computer the server runs on.
+
+The page needs no internet connection: its libraries and fonts are part of the program (licenses at `/static/LICENSES.txt`). Only pictures that a note links to on other sites are loaded from there.
 
 Pages are rendered with `pdftoppm` (poppler) for PDFs and, for the other formats, Quick Look on macOS or LibreOffice (`soffice`) elsewhere, and kept in the user's cache directory (`note_search/previews`). Without these programs, results have an icon instead; HEIC and TIFF images need macOS.
 

@@ -4,17 +4,36 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Note Search</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
-      rel="stylesheet"
-    />
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css"
-    />
+    <link rel="stylesheet" href="/static/pico-2.1.1.min.css" />
     <style>
+      @font-face {
+        font-family: "Inter";
+        font-weight: 100 900;
+        font-display: swap;
+        src: url("/static/inter-5.3.2-latin-ext.woff2") format("woff2");
+        unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF;
+      }
+      @font-face {
+        font-family: "Inter";
+        font-weight: 100 900;
+        font-display: swap;
+        src: url("/static/inter-5.3.2-latin.woff2") format("woff2");
+        unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+      }
+      @font-face {
+        font-family: "JetBrains Mono";
+        font-weight: 100 800;
+        font-display: swap;
+        src: url("/static/jetbrains-mono-5.3.1-latin-ext.woff2") format("woff2");
+        unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+      }
+      @font-face {
+        font-family: "JetBrains Mono";
+        font-weight: 100 800;
+        font-display: swap;
+        src: url("/static/jetbrains-mono-5.3.1-latin.woff2") format("woff2");
+        unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+      }
       :root {
         --ns-primary: #c2410c;
         --ns-primary-hover: #9a3412;
@@ -512,7 +531,7 @@
         border: 1px solid var(--ns-border);
         border-radius: 8px;
         box-shadow: var(--ns-shadow);
-        max-height: 220px;
+        max-height: 420px;
         overflow-y: auto;
         z-index: 20;
       }
@@ -522,6 +541,45 @@
         font-family: var(--ns-mono);
         cursor: pointer;
         color: var(--ns-text);
+      }
+      .autocomplete-item {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        font-variant-ligatures: none;
+      }
+      .autocomplete-item span {
+        color: var(--ns-text-muted);
+        font-family: var(--ns-font);
+      }
+      .syntax-help table {
+        width: 100%;
+        margin: 0 0 16px;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+      .syntax-help h3 {
+        margin: 0 0 4px;
+        font-size: 14px;
+        color: var(--ns-text);
+      }
+      .syntax-help td {
+        padding: 4px 8px 4px 0;
+        background: none;
+        color: var(--ns-text);
+        border-bottom: 1px solid var(--ns-border);
+        vertical-align: top;
+      }
+      .syntax-help td:first-child {
+        width: 250px;
+      }
+      .syntax-help td .refine-link {
+        padding: 0 6px;
+        font-variant-ligatures: none;
+        margin: 0;
+        width: auto;
+        font-family: var(--ns-mono);
+        text-align: left;
       }
       .autocomplete-item.active {
         background: var(--ns-accent);
@@ -1212,6 +1270,14 @@
           <button type="button" id="reset" class="reset-button">Reset ↺</button>
         </form>
         <button
+          id="help-open"
+          class="theme-toggle"
+          aria-label="Search syntax"
+          title="Search syntax (?)"
+        >
+          ?
+        </button>
+        <button
           id="preferences-open"
           class="theme-toggle"
           aria-label="Preferences"
@@ -1298,9 +1364,20 @@
       <div class="preferences-close"><button id="preferences-close">Close</button></div>
     </dialog>
 
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+    <dialog id="help" class="preferences syntax-help" aria-labelledby="help-title">
+      <h2 id="help-title">Search syntax</h2>
+      <p>
+        Everything typed must apply. Click an example to add it to the search. While you type a
+        <code>#tag</code>, <code>@note</code> or filter, a list completes it: <kbd>↑</kbd>
+        <kbd>↓</kbd> choose, <kbd>Tab</kbd> or <kbd>Enter</kbd> accept, <kbd>Esc</kbd> closes it.
+      </p>
+      <div id="help-text"></div>
+      <div class="preferences-close"><button id="help-close">Close</button></div>
+    </dialog>
+
+    <script src="/static/marked-15.0.12.min.js"></script>
+    <script src="/static/purify-3.5.2.min.js"></script>
+    <script src="/static/d3-7.9.2.min.js"></script>
     <script>
       // ---------- Safe DOM helpers (no innerHTML on user data) ----------
       function el(tag, props, ...children) {
@@ -1402,7 +1479,10 @@
             fetch("/api/attributes").then((r) => r.json()),
           ]);
           tagListCache = tagsResp.values || [];
-          linkListCache = linksResp.values || [];
+          // Only names of notes, not web addresses, places in a page or code.
+          linkListCache = (linksResp.values || []).filter(
+            (v) => /^[\p{L}\p{N}]/u.test(v) && !/^\w+:/.test(v),
+          );
           attributeNameCache = attrsResp.values || [];
         } catch (e) {
           console.error("loadAutocompleteData failed:", e);
@@ -1434,9 +1514,69 @@
       //   [[partial      -> link       (bracket form, handles spaces)
       //   [partial       -> attr-key   (no ':' yet: suggest attribute names)
       //   [key:partial   -> attr-value (suggest values for that attribute)
+      // and, in every search, for words:
+      //   modified:<7d   -> modified   (a time, see MODIFIED_VALUES)
+      //   in:a / type:a  -> in, type   (not in the query syntax)
+      //   mod            -> filter     (the name of a filter)
+      const MODIFIED_VALUES = {
+        "<1d": "in the last 24 hours",
+        "<7d": "in the last 7 days",
+        "<1m": "in the last month",
+        "<1y": "in the last year",
+        today: "",
+        yesterday: "",
+        this_week: "since Monday",
+        last_week: "",
+        this_month: "",
+        last_month: "",
+        last_year: "",
+        ">1y": "more than a year ago",
+      };
+      const MODIFIED_UNITS = { d: "days", w: "weeks", m: "months", y: "years", h: "hours" };
+      const FILTER_NAMES = {
+        "modified:": "when it was changed",
+        "in:": "data source",
+        "type:": "type of file",
+      };
+      const autoDetails = {}; // explanations of suggestions
+      function modifiedValues(typed) {
+        const number = typed.match(/^([<>]=?)?(\d{1,3})$/);
+        if (!number) {
+          Object.assign(autoDetails, MODIFIED_VALUES);
+          return Object.keys(MODIFIED_VALUES);
+        }
+        return Object.entries(MODIFIED_UNITS).map(([unit, name]) => {
+          const older = (number[1] || "").startsWith(">");
+          autoDetails[typed + unit] = older
+            ? `more than ${number[2]} ${name} ago`
+            : `in the last ${number[2]} ${name}`;
+          return typed + unit;
+        });
+      }
+
+      // The values with `typed` in them: first those that start with it, then
+      // those with a word that does. Spaces and underscores are the same.
+      function completions(values, typed) {
+        const plain = (s) => s.toLowerCase().replaceAll("_", " ");
+        const q = plain(typed);
+        const rank = (value) => {
+          const at = plain(value).indexOf(q);
+          if (at <= 0) return at === 0 ? 0 : 3;
+          return /[\p{L}\p{N}]/u.test(value[at - 1]) ? 2 : 1;
+        };
+        return values
+          .map((value) => [rank(value), value])
+          .filter(([r]) => r < 3)
+          .sort((a, b) => a[0] - b[0])
+          .map(([, value]) => value);
+      }
+
       let autoItems = [];
       let autoIndex = 0;
       let autoCtx = null;
+
+      const filterNames = () =>
+        Object.keys(FILTER_NAMES).filter((name) => searchMode !== "query" || name === "modified:");
 
       // Whitespace-bounded @/# token at the cursor (fallback when no
       // enclosing bracket is found by getEditContext).
@@ -1446,7 +1586,9 @@
         let end = cursorPos;
         while (end < value.length && !/\s/.test(value[end])) end++;
         const token = value.slice(start, end);
-        const filter = searchMode !== "query" && token.match(/^(in|type):(?:.*,)?/);
+        const filter =
+          token.match(/^(modified):/) ||
+          (searchMode !== "query" && token.match(/^(in|type):(?:.*,)?/));
         if (filter) {
           return {
             kind: filter[1],
@@ -1456,6 +1598,8 @@
           };
         }
         const sigil = token[0];
+        if (token.length > 1 && filterNames().some((name) => name.startsWith(token)))
+          return { kind: "filter", start, end, query: token };
         if (sigil !== "@" && sigil !== "#") return null;
         return { kind: sigil === "@" ? "link" : "tag", start, end, query: token.slice(1) };
       }
@@ -1513,7 +1657,13 @@
         if (autoCtx.kind === "link") return `[[${val}]]`;
         if (autoCtx.kind === "tag") return `#${val}`;
         if (autoCtx.kind === "attr-value") return `${autoCtx.key}:${val}`;
-        return val; // attr-key
+        if (["in", "type", "modified"].includes(autoCtx.kind)) return `${autoCtx.kind}:${val}`;
+        return val; // attr-key, filter
+      }
+
+      function detailFor(val) {
+        if (autoCtx.kind === "filter") return FILTER_NAMES[val];
+        return autoCtx.kind === "modified" ? autoDetails[val] : "";
       }
 
       function renderAutocompleteList() {
@@ -1532,6 +1682,7 @@
                 },
               },
               labelFor(val),
+              detailFor(val) ? el("span", { text: detailFor(val) }) : null,
             ),
           );
         });
@@ -1540,13 +1691,17 @@
 
       function moveAutoActive(delta) {
         if (!autoItems.length) return;
-        autoIndex = (autoIndex + delta + autoItems.length) % autoItems.length;
+        // Nothing is selected (-1) while only the name of a filter is offered.
+        autoIndex =
+          autoIndex < 0 && delta < 0
+            ? autoItems.length - 1
+            : (autoIndex + delta + autoItems.length) % autoItems.length;
         renderAutocompleteList();
       }
 
       function acceptAutoActive() {
         if (!autoItems.length || !autoCtx) return;
-        const value = autoItems[autoIndex];
+        const value = autoItems[Math.max(autoIndex, 0)];
         const ctx = autoCtx;
         const input = $("#search");
         const before = input.value.slice(0, ctx.start);
@@ -1557,7 +1712,11 @@
         if (ctx.kind === "link") inserted = `[[${value}]] `;
         else if (ctx.kind === "tag") inserted = `#${value} `;
         else if (ctx.kind === "attr-value") inserted = `[${ctx.key}:${value}] `;
-        else if (ctx.kind === "in" || ctx.kind === "type") inserted = `${value} `;
+        else if (["in", "type", "modified"].includes(ctx.kind)) inserted = `${value} `;
+        else if (ctx.kind === "filter") {
+          inserted = value; // its values are offered next
+          isComplete = false;
+        }
         else {
           inserted = `[${value}:`; // attr-key: leave the bracket open for a value
           isComplete = false;
@@ -1585,6 +1744,8 @@
         else if (ctx.kind === "link") source = linkListCache;
         else if (ctx.kind === "attr-key") source = attributeNameCache;
         else if (ctx.kind === "in") source = sourceList.map((s) => s.name);
+        else if (ctx.kind === "filter") source = filterNames();
+        else if (ctx.kind === "modified") source = modifiedValues(ctx.query);
         else if (ctx.kind === "type") {
           source = await fetchAttributeValues("type");
           if (document.activeElement !== input) return;
@@ -1600,10 +1761,11 @@
 
         autoCtx = ctx;
         const q = ctx.query.toLowerCase();
-        autoItems = (source || []).filter((v) => v.toLowerCase().startsWith(q)).slice(0, 8);
+        autoItems = completions(source || [], ctx.query).slice(0, ctx.kind === "modified" ? 12 : 8);
         // Nothing left to complete.
         if (autoItems.length === 1 && autoItems[0].toLowerCase() === q) autoItems = [];
-        autoIndex = 0;
+        // "in" or "type" may just be a word: Enter then searches for it.
+        autoIndex = ctx.kind === "filter" ? -1 : 0;
         renderAutocompleteList();
       }
 
@@ -1727,7 +1889,7 @@
       const SEARCH_MODES = {
         content: {
           placeholder: "Search in all text…",
-          hint: "Up to three words are searched as typed, longer phrases also by meaning. Limit with #tag, @note, in:source or type:document",
+          hint: "Up to three words are searched as typed, longer phrases also by meaning. Limit with #tag, @note, in:source, type:document or modified:<7d.",
         },
         files: {
           placeholder: "Find a file…",
@@ -1735,7 +1897,7 @@
         },
         query: {
           placeholder: "Search notes, todos, tags…",
-          hint: "Try @orchard, #project, [[Some Note]], or any word",
+          hint: "Try @orchard, #project, [[Some Note]], modified:<7d, or any word.",
         },
       };
       let searchMode;
@@ -1923,7 +2085,7 @@
         const words = q
           .replace(/\[\[[^\]]*\]\]/g, " ")
           .split(/\s+/)
-          .filter((w) => w && !/^([#@!]|in:|type:)/.test(w))
+          .filter((w) => w && !/^([#@!]|in:|type:|modified:)/.test(w))
           .sort((a, b) => b.length - a.length)
           .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
         return words.length ? new RegExp(`(${words.join("|")})`, "gi") : null;
@@ -1959,7 +2121,7 @@
               "🤷",
               "No results",
               (selectedSources() || [""]).length
-                ? "Try other words, another category or more data sources"
+                ? wrongModified(q) || "Try other words, another category or more data sources"
                 : "No data source is ticked",
             ),
           );
@@ -2486,6 +2648,12 @@
           loadSources().catch(showSourceError);
         });
       }
+      $("#help-open").addEventListener("click", openHelp);
+      $("#help-close").addEventListener("click", () => $("#help").close());
+      document.addEventListener("keydown", (e) => {
+        const typing = e.target.closest?.("input, textarea, select, dialog");
+        if (e.key === "?" && !typing) openHelp();
+      });
       $("#preferences-close").addEventListener("click", () => $("#preferences").close());
       $("#source-form").addEventListener("submit", async (e) => {
         e.preventDefault();
@@ -2507,7 +2675,7 @@
 
         if (notes.length === 0 && todos.length === 0) {
           content.appendChild(
-            buildEmpty("🤷", "No results", "Try a different query"),
+            buildEmpty("🤷", "No results", wrongModified($("#search").value) || "Try a different query"),
           );
           return;
         }
@@ -3323,6 +3491,101 @@
         };
       }
 
+      // ---------- Help ----------
+      // [example, meaning], by the searches they work in.
+      const SYNTAX = [
+        [
+          "In every search",
+          "",
+          [
+            ["#urgent", "has the tag"],
+            ["@orchard", "links to the note; [[Some Note]] for names with spaces"],
+            ["modified:<7d", "changed in the last 7 days; units: h, d, w, m (months), y"],
+            ["modified:>1y", "not changed for more than a year"],
+            ["modified:2026-12", "changed in that month; also a day (2026-12-24) or year (2026)"],
+            ["modified:>=2026-12-01", "changed on that day or later; also >, < and <="],
+            ["modified:last_week", "also today, yesterday, this_week, this_month, last_year, …"],
+          ],
+        ],
+        [
+          "Content and File names",
+          "content",
+          [
+            ["in:jira", "only in this data source, even if it isn't ticked; in:jira,notes for several"],
+            ["type:document", "only this type; type:mail,image for several"],
+          ],
+        ],
+        [
+          "Content",
+          "content",
+          [
+            ["antenna calibration", "up to three words: texts with exactly these words or words that start with them"],
+            ["how do we calibrate the antenna", "four words or more: also texts with a similar meaning"],
+          ],
+        ],
+        [
+          "File names",
+          "files",
+          [
+            ["plan orchard", "each word is part of the path, title, a tag, link or attribute"],
+            ["people:alex", "has the attribute"],
+            ["!draft", "leaves files out"],
+          ],
+        ],
+        [
+          "Notes and todos (query)",
+          "query",
+          [
+            ['"project alpha"', "exactly these words"],
+            ["[status]", "has the attribute"],
+            ["[type:meeting]", "the attribute has this value"],
+            ["(bug OR feature)", "one of them"],
+            ["-#archived", "leaves notes out; also NOT before a word or group"],
+          ],
+        ],
+      ];
+      function openHelp() {
+        const text = clear($("#help-text"));
+        for (const [title, mode, rows] of SYNTAX) {
+          const add = (example) => () => {
+            $("#help").close();
+            const input = $("#search");
+            input.value = [input.value.trim(), example].filter(Boolean).join(" ") + " ";
+            if (mode && !title.includes(MODE_NAMES[searchMode])) setSearchMode(mode);
+            input.focus();
+            runSearch();
+          };
+          text.append(
+            el("h3", { text: title }),
+            el(
+              "table",
+              {},
+              ...rows.map(([example, meaning]) =>
+                el(
+                  "tr",
+                  {},
+                  el("td", {}, el("button", { class: "refine-link", text: example, onclick: add(example) })),
+                  el("td", { text: meaning }),
+                ),
+              ),
+            ),
+          );
+        }
+        $("#help").showModal();
+      }
+      const MODE_NAMES = { content: "Content", files: "File names", query: "query" };
+
+      // Explains a value of modified: that the server doesn't understand.
+      function wrongModified(q) {
+        const values = [...q.matchAll(/(?:^|[\s([-])modified:(?:[<>]=?)?([^\s)\]]+)/g)];
+        const right =
+          /^(\d{1,5}[hdwmy]|\d{4}(-\d\d(-\d\d)?|\d{4})?|today|yesterday|(this|last)_?(week|month|year))$/i;
+        const wrong = values.find(([, value]) => !right.test(value));
+        return wrong
+          ? `“modified:” can't be “${wrong[1]}”. Try modified:<7d, modified:2026-12 or modified:last_week`
+          : "";
+      }
+
       // ---------- Empty / error / welcome ----------
       function buildEmpty(icon, title, hint) {
         return el(
@@ -3340,7 +3603,12 @@
         const start = el(
           "div",
           { class: "start" },
-          el("p", { class: "start-hint", text: SEARCH_MODES[searchMode].hint }),
+          el(
+            "p",
+            { class: "start-hint" },
+            `${SEARCH_MODES[searchMode].hint} `,
+            el("button", { class: "refine-link", text: "Search syntax", onclick: openHelp }),
+          ),
         );
         const content = clear($("#content"));
         content.classList.add("results-mode");
@@ -3430,7 +3698,7 @@
             moveAutoActive(-1);
             return;
           }
-          if (e.key === "Enter" || e.key === "Tab") {
+          if ((e.key === "Enter" && autoIndex >= 0) || e.key === "Tab") {
             e.preventDefault();
             acceptAutoActive();
             return;

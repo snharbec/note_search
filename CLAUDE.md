@@ -74,6 +74,7 @@ Three layers, used identically by the CLI and the web server:
    links, attributes, text, date range, sort, etc.) built either from a `QueryExpr` or directly
    from individual CLI flags. `DateRange` handles relative ranges (`today`, `this_week`, ...) by
    converting to concrete `YYYYMMDD` bounds.
+   `modified:` is implemented in `modified.rs`, for the query syntax and for the web page's searches.
 3. **`query_builder.rs`** — `QueryBuilder` turns `SearchCriteria` into parameterized SQL
    (`build_query`) against the two SQLite tables below.
 
@@ -142,7 +143,7 @@ Code is written without embeddings; `import::add_missing_embeddings` fills them 
   a JSON API (`/api/search`, `/api/note`, `/api/tags`, `/api/links`, `/api/graph`) over the same
   `DatabaseService` the CLI uses. Supports `--watch` to keep the DB in sync while serving.
   `web/find.rs` (`/api/find`) mirrors the Emacs commands `note-search-search` and
-  `note-search-open-note`; `web/preview.rs` renders first pages; `web/preferences.rs` edits the
+  `note-search-open-note`; `web/preview.rs` renders first pages; `web/assets.rs` serves the built-in libraries and fonts (the page must not load any from elsewhere; a test checks it); `web/preferences.rs` edits the
   config's sources (`sources::save`) and must stay limited to local clients. Handlers that may reach
   Ollama or start a program must run in `web::blocking`.
 - `lua/note_search/` — Neovim front-end; calls the compiled binary as a subprocess and parses its

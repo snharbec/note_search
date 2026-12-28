@@ -9,6 +9,7 @@ pub mod embeddings;
 mod image_metadata;
 pub mod jira;
 pub mod markdown_parser;
+mod modified;
 pub mod pdf_vision;
 pub mod query_builder;
 pub mod query_parser;

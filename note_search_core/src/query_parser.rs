@@ -8,6 +8,7 @@ use std::fmt;
 /// - `#tag` → tag search
 /// - `[attribute]` → attribute exists
 /// - `[attribute:value]` → attribute has value
+/// - `modified:<7d` → same as `[modified:<7d]` (see `modified::condition`)
 /// - `(expr OR expr)` → OR grouping
 /// - `-term` / `NOT term` → exclusion
 /// - Implicit AND between all terms at the same level
@@ -309,6 +310,11 @@ impl Tokenizer {
                     } else if !is_quoted && word == "NOT" {
                         // Uppercase only: "not" is too common as a search word.
                         tokens.push(Token::Not);
+                    } else if let Some(value) = word.strip_prefix("modified:").filter(|_| !is_quoted) {
+                        tokens.push(Token::Attribute {
+                            key: "modified".to_string(),
+                            value: Some(value.to_string()),
+                        });
                     } else {
                         tokens.push(Token::Word(word));
                     }
@@ -783,6 +789,19 @@ mod tests {
         let result = parse_query("@");
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Empty name after @"));
+    }
+
+    #[test]
+    fn test_modified_is_an_attribute() {
+        assert_eq!(parse_query("modified:<7d"), parse_query("[modified:<7d]"));
+        assert_eq!(parse_query("\"modified:<7d\""), Ok(QueryExpr::Text("modified:<7d".to_string())));
+        assert_eq!(
+            parse_query("(a OR modified:2026)"),
+            Ok(QueryExpr::Or(vec![
+                QueryExpr::Text("a".to_string()),
+                QueryExpr::Attribute { key: "modified".to_string(), value: Some("2026".to_string()) },
+            ]))
+        );
     }
 
     #[test]
