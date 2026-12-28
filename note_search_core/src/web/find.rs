@@ -23,6 +23,8 @@ const SNIPPET: usize = 320;
 const SNIPPET_LEAD: usize = 80;
 /// Characters that fill the small page of a text file in the result list.
 const PAGE_START: usize = 1500;
+/// Lines shown of a section of source code.
+const CODE_LINES: usize = 3;
 
 /// The `type`s with a category of their own; everything else is a note.
 const CATEGORIES: [&str; 5] = ["document", "spreadsheet", "mail", "image", "code"];
@@ -79,7 +81,16 @@ pub struct Hit {
     pub line: i32,
     pub heading: Option<String>,
     pub text: String,
+    /// Source code has these lines instead of a `text`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<Line>,
     pub similarity: Option<f32>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Line {
+    pub line: i32,
+    pub text: String,
 }
 
 /// What was typed, split into words and filters.
@@ -207,6 +218,7 @@ pub fn search_content(
         };
         let title = row.display_title(&conn)?;
         let mut found = row.into_match(title, &conn)?;
+        let hit = if found.kind.as_deref() == Some("code") { code_hit } else { hit };
         found.hits = sections.iter().map(|s| hit(s, &input.words)).collect();
         result.matches.push(found);
     }
@@ -288,6 +300,7 @@ pub fn search_files(
                 line: 1,
                 heading: None,
                 text: shown.join("  "),
+                lines: Vec::new(),
                 similarity: None,
             });
         }
@@ -436,6 +449,38 @@ fn hit(section: &SegmentResult, words: &[String]) -> Hit {
         line: section.start_line,
         heading,
         text: snippet(&text, words),
+        lines: Vec::new(),
+        similarity: section.similarity,
+    }
+}
+
+/// The first lines with one of the words or, if there are none (as for a
+/// match by meaning), the first lines, without indentation.
+fn code_hit(section: &SegmentResult, words: &[String]) -> Hit {
+    let words: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
+    let lines: Vec<(i32, &str)> = (section.start_line..)
+        .zip(section.text.lines())
+        .filter(|(_, text)| !text.trim().is_empty())
+        .collect();
+    let matching = |(_, text): &&(i32, &str)| {
+        let text = text.to_lowercase();
+        words.iter().any(|w| text.contains(w))
+    };
+    let mut shown: Vec<_> = lines.iter().filter(matching).take(CODE_LINES).collect();
+    if shown.is_empty() {
+        shown = lines.iter().take(CODE_LINES).collect();
+    }
+    Hit {
+        line: shown.first().map_or(section.start_line, |(line, _)| *line),
+        heading: None,
+        text: String::new(),
+        lines: shown
+            .into_iter()
+            .map(|(line, text)| Line {
+                line: *line,
+                text: snippet(text.trim(), &words),
+            })
+            .collect(),
         similarity: section.similarity,
     }
 }
@@ -522,6 +567,27 @@ mod tests {
         let part = snippet(&long, &words("ärger"));
         assert!(part.starts_with("…word") && part.contains("Ärger here") && part.ends_with('…'));
         assert!(snippet(&long, &words("missing")).starts_with("word"));
+    }
+
+    #[test]
+    fn test_code_hit_shows_matching_lines() {
+        let section = SegmentResult {
+            filename: "a.c".into(),
+            start_line: 10,
+            end_line: 14,
+            heading_level: None,
+            text: "int a;\n\n    red();\n      Red = 1;\n".into(),
+            breadcrumb: String::new(),
+            updated: None,
+            similarity: None,
+        };
+        let lines = |input: &str| -> Vec<(i32, String)> {
+            let hit = code_hit(&section, &words(input));
+            hit.lines.into_iter().map(|l| (l.line, l.text)).collect()
+        };
+        assert_eq!(lines("red"), [(12, "red();".into()), (13, "Red = 1;".into())]);
+        assert_eq!(lines("blue").len(), 3);
+        assert_eq!(lines("blue")[0], (10, "int a;".into()));
     }
 
     #[test]
