@@ -725,6 +725,8 @@ The panel on the left also limits a search to files *changed* in the last days (
 
 Each result shows the file name, the matching text (for code, the matching lines with their numbers) and a picture: the image itself, or the first page of a PDF, Word or Excel file (also for a note converted from a file next to it). For notes, mails and code it is a small page with the start of the text. `◀` `▶` in the preview go through the marked words, `↑` `↓` select another result, and a double click or *Open* shows the whole file. *Show in folder* selects the file in Finder (elsewhere it opens the folder), for a converted note the document it came from. *Edit in Emacs* opens a note or code file at the match in the running Emacs (needs `emacsclient` and `M-x server-start` or a daemon). Both are only offered on the computer the server runs on.
 
+The page needs no internet connection: its libraries and fonts are part of the program (licenses at `/static/LICENSES.txt`). Only pictures that a note links to on other sites are loaded from there.
+
 Pages are rendered with `pdftoppm` (poppler) for PDFs and, for the other formats, Quick Look on macOS or LibreOffice (`soffice`) elsewhere, and kept in the user's cache directory (`note_search/previews`). Without these programs, results have an icon instead; HEIC and TIFF images need macOS.
 
 ##### Preferences

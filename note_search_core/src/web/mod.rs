@@ -1,3 +1,4 @@
+mod assets;
 mod find;
 mod preferences;
 mod preview;
@@ -132,6 +133,7 @@ pub async fn start_server(
 
     let app = Router::new()
         .route("/", get(index_handler))
+        .route("/static/{name}", get(assets::handler))
         .route("/api/search", get(search_handler))
         .route("/api/find", get(find_handler))
         .route("/api/start", get(start_handler))
