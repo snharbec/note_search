@@ -153,7 +153,7 @@ pub async fn save_handler(
 /// Whether the page was opened on this computer. Adding a source makes the
 /// files of any directory readable, and the server listens on all interfaces.
 /// The host name is checked against sites whose name resolves to 127.0.0.1.
-fn is_local(client: SocketAddr, headers: &HeaderMap) -> bool {
+pub fn is_local(client: SocketAddr, headers: &HeaderMap) -> bool {
     let host = headers
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())

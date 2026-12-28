@@ -713,7 +713,7 @@ note_search web --host 127.0.0.1
 note_search web --watch
 ```
 
-The page is laid out like a desktop search: search box on top, the *Refine* panel on the left, categories (notes, documents, images, ...) above the result list, and a preview of the selected file below it. *Search in* offers:
+The page is laid out like a desktop search: search box on top, the *Refine* panel on the left, categories (notes, documents, images, ...) above the result list, and a preview of the selected file below it, or next to it in windows from 1300 pixels wide. *Search in* offers:
 
 - **Content** — sections that contain the words; from four words on, those that best match the words and, with `EMBEDDING_MODEL`, the meaning, like `note_search search` and `SPC n /` in Emacs. Limit it with `#tag`, `@note` or `[[note]]`, `in:source` and `type:document`.
 - **File names** — files where every word is part of the path, title, `#tag`, `@link` or an attribute (`people:alex`), newest first, like `note-search-open-note` in Emacs. `!word` leaves files out.
@@ -721,7 +721,7 @@ The page is laid out like a desktop search: search box on top, the *Refine* pane
 
 The categories show how many files match. *All* lists the best three of each, code last, and *Show all* the rest. Searches from four words on have no such numbers, as they only rank the best matches. The address of a search or an open file can be bookmarked; it doesn't include the ticked data sources.
 
-Each result shows the file name, the matching text and a picture: the image itself, or the first page of a PDF, Word or Excel file (also for a note converted from a file next to it). For notes, mails and code it is a small page with the start of the text. `◀` `▶` in the preview go through the marked words, `↑` `↓` select another result, and a double click or *Open* shows the whole file.
+Each result shows the file name, the matching text (for code, the matching lines with their numbers) and a picture: the image itself, or the first page of a PDF, Word or Excel file (also for a note converted from a file next to it). For notes, mails and code it is a small page with the start of the text. `◀` `▶` in the preview go through the marked words, `↑` `↓` select another result, and a double click or *Open* shows the whole file. *Show in folder* selects the file in Finder (elsewhere it opens the folder), for a converted note the document it came from. It is only offered on the computer the server runs on.
 
 Pages are rendered with `pdftoppm` (poppler) for PDFs and, for the other formats, Quick Look on macOS or LibreOffice (`soffice`) elsewhere, and kept in the user's cache directory (`note_search/previews`). Without these programs, results have an icon instead; HEIC and TIFF images need macOS.
 

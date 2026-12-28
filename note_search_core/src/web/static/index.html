@@ -18,11 +18,11 @@
       :root {
         --ns-primary: #c2410c;
         --ns-primary-hover: #9a3412;
-        --ns-search: linear-gradient(#f0733a, #dd4f1c);
+        --ns-search: linear-gradient(#cc4a16, #b83c0b);
         --ns-panel: linear-gradient(#cfe5f4, #b4d5eb);
         --ns-panel-text: #28536f;
         --ns-panel-border: #8fbad6;
-        --ns-link: #1d6fa5;
+        --ns-link: #175e8d;
         --ns-bg: #ffffff;
         --ns-surface: #ffffff;
         --ns-head: #e6e6e6;
@@ -341,7 +341,18 @@
         opacity: 0.4;
         cursor: default;
       }
-      .preview-tools .open-note {
+      .note-header .filter-tab {
+        width: auto;
+        padding: 4px 10px;
+        border: 1px solid var(--ns-border);
+        background: var(--ns-surface);
+        font-size: 13px;
+        color: var(--ns-link);
+      }
+      .note-header .filter-tab:hover {
+        background: var(--ns-accent);
+      }
+      .preview-tools .spacer {
         margin-left: auto;
       }
       .preview-body {
@@ -361,9 +372,9 @@
       }
       .body mark.current {
         background: #f97316;
-        color: white;
       }
       .plain-text {
+        font-variant-ligatures: none;
         white-space: pre-wrap;
         overflow-wrap: anywhere;
         font-family: var(--ns-mono);
@@ -472,7 +483,7 @@
         position: relative;
       }
       .graph-preview-pane {
-        flex: 0 0 42%;
+        flex: 0 0 var(--pane-height, 42%);
         overflow-y: auto;
         border-top: 1px solid var(--ns-border);
         background: var(--ns-surface);
@@ -483,6 +494,32 @@
         flex-shrink: 0;
         cursor: row-resize;
         background: var(--ns-border);
+      }
+      /* On wide screens the preview is next to the results. */
+      @media (min-width: 1300px) {
+        .results-mode .graph-split {
+          flex-direction: row;
+        }
+        .results-mode .graph-preview-pane {
+          flex-basis: var(--pane-width, 46%);
+          max-width: 70%;
+          border-top: 0;
+        }
+        .results-mode .graph-resizer {
+          width: 6px;
+          height: auto;
+          cursor: col-resize;
+        }
+      }
+      @media (min-width: 1300px) and (max-width: 1799px) {
+        .result-head,
+        .match {
+          grid-template-columns: 76px minmax(0, 1fr) 84px;
+        }
+        .match > :last-child,
+        .result-head > :last-child {
+          display: none;
+        }
       }
       .graph-resizer:hover,
       .graph-resizer.dragging {
@@ -654,6 +691,36 @@
         font-size: 11px;
         color: var(--ns-link);
         overflow-wrap: anywhere;
+      }
+      .match-file.short {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .match-code {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        column-gap: 10px;
+        margin-top: 4px;
+        font: 12px/1.5 var(--ns-mono);
+        font-variant-ligatures: none;
+      }
+      .match-code + .match-code {
+        padding-top: 4px;
+        border-top: 1px dotted var(--ns-border);
+      }
+      .match-code > span {
+        text-align: right;
+        color: var(--ns-text-muted);
+      }
+      .match-code > div {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        cursor: pointer;
+      }
+      .match-code > div:hover {
+        text-decoration: underline;
+        text-decoration-color: var(--ns-border);
       }
       .match-hit {
         display: -webkit-box;
@@ -1750,11 +1817,10 @@
         const pane = el("div", { class: "graph-preview-pane", style: "padding: 0" });
         const resizer = el("div", {
           class: "graph-resizer",
-          onmousedown: (e) => startGraphResize(e, split, pane, resizer, "ns-preview-height"),
+          onmousedown: (e) => startGraphResize(e, split, pane, resizer, "ns-preview"),
         });
         const split = el("div", { class: "graph-split" }, list, resizer, pane);
-        const height = localStorage.getItem("ns-preview-height");
-        if (height) pane.style.flex = `0 0 ${height}px`;
+        restorePaneSize(pane, "ns-preview");
 
         let selected = -1;
         const select = (index, hit) => {
@@ -1823,10 +1889,10 @@
           "div",
           null,
           el("div", { class: "match-title" }, highlight(m.title, pattern)),
-          el("div", { class: "match-file" }, highlight(m.filename, pattern)),
+          matchPlace(m, pattern),
         );
         const hits = m.hits.map((h) =>
-          el(
+          h.lines ? codeLines(h, pattern, select) : el(
             "div",
             {
               class: "match-hit",
@@ -1883,7 +1949,44 @@
         );
       }
 
-      // Shows a match below the list, with its words marked and buttons to
+      // Where the file is: source, folder and, unless it is the title, its
+      // name. A search for file names shows all of it, with the words marked.
+      function matchPlace(m, pattern) {
+        const source = sourceList.find((s) => s.name === m.source);
+        const root = source ? `${source.dir}/` : "";
+        const path = root && m.filename.startsWith(root) ? m.filename.slice(root.length) : m.filename;
+        const folders = path.split("/").filter(Boolean);
+        const file = folders.pop();
+        const full = searchMode === "files";
+        if (!full && folders.length > 3) folders.splice(2, folders.length - 3, "…");
+        const place = [m.source, folders.join("/"), file === m.title ? "" : file]
+          .filter(Boolean)
+          .join(" › ");
+        return el(
+          "div",
+          { class: full ? "match-file" : "match-file short", title: m.filename },
+          ...(full ? highlight(place, pattern) : [place]),
+        );
+      }
+
+      function codeLines(h, pattern, select) {
+        const lines = h.lines.flatMap(({ line, text }) => [
+          el("span", { text: String(line) }),
+          el(
+            "div",
+            {
+              onclick: (e) => {
+                e.stopPropagation();
+                select({ line });
+              },
+            },
+            highlight(text, pattern),
+          ),
+        ]);
+        return el("div", { class: "match-code" }, ...lines);
+      }
+
+      // Shows a match next to or below the list, with its words marked and buttons to
       // go through them. `hit` is the section to start at.
       async function showPreview(pane, m, pattern, hit) {
         const current = {};
@@ -1940,8 +2043,9 @@
               button("◀", "Previous match", -1),
               button("▶", "Next match", 1),
               position,
+              el("span", { class: "spacer" }),
+              folderButton(m.filename),
               el("button", {
-                class: "open-note",
                 text: "Open",
                 onclick: () => openNote(m.filename),
               }),
@@ -1956,8 +2060,16 @@
         const after = (node) =>
           heading.contains(node) ||
           heading.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING;
+        const code = hit && !heading && text.querySelector(".plain-text");
+        const lineOf = (node) => {
+          const before = document.createRange();
+          before.setStart(code, 0);
+          before.setEndBefore(node);
+          return before.toString().split("\n").length;
+        };
+        const wanted = heading ? after : code ? (mark) => lineOf(mark) >= hit.line : () => true;
         // The first page stays in view until a match is asked for.
-        go(heading ? Math.max(marks.findIndex(after), 0) : 0, Boolean(hit));
+        go(Math.max(marks.findIndex(wanted), 0), Boolean(hit));
         if (heading) heading.scrollIntoView({ block: "center" });
       }
 
@@ -2032,11 +2144,14 @@
         return names.some((n) => off.has(n)) ? names.filter((n) => !off.has(n)) : null;
       }
 
+      // Whether this page is open on the computer the server runs on.
+      let onServer = false;
       async function loadSources() {
         const response = await fetch("/api/sources");
         if (!response.ok) throw new Error(await response.text());
         const res = await response.json();
         sourceList = res.sources;
+        onServer = res.can_edit;
         renderSources(res.can_edit);
         clearTimeout(sourcesPoll);
         if (
@@ -2403,6 +2518,29 @@
       // Builds the note header/body/backlinks DOM for `res` as a detached
       // fragment, so both the full-page note view and the graph view's
       // inline preview panel can mount the same content.
+      // Shows the file in Finder or its folder in the file manager. Nothing on
+      // another computer, where the window would open unseen.
+      function folderButton(filename) {
+        if (!onServer) return null;
+        return el("button", {
+          text: "Show in folder",
+          title: "Show this file in its folder on this computer",
+          onclick: async () => {
+            try {
+              const response = await fetch("/api/reveal", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ filename }),
+              });
+              if (!response.ok) throw new Error(await response.text());
+              setStatus("", false);
+            } catch (e) {
+              $("#status-text").textContent = `Could not show the folder: ${e.message}`;
+            }
+          },
+        });
+      }
+
       function buildNoteContentDOM(res, opts = {}) {
         const wrap = el("div");
         const header = el(
@@ -2420,6 +2558,12 @@
               text: "🕸 View in Graph",
             }),
           );
+          const folder = folderButton(res.filename);
+          if (folder) {
+            folder.className = "filter-tab";
+            folder.style.margin = "8px 0 0 8px";
+            header.appendChild(folder);
+          }
         } else {
           header.appendChild(
             el("a", {
@@ -2620,24 +2764,32 @@
       // pane below it. Height is tracked in px (not %) once dragged, so it
       // stays put across window resizes, and persisted to localStorage so
       // the split survives reopening the graph view.
-      function startGraphResize(e, splitEl, previewPane, resizer, storageKey = "ns-graph-preview-height") {
+      // The preview has a height, or a width where it is next to the list.
+      function restorePaneSize(previewPane, storageKey) {
+        for (const side of ["height", "width"]) {
+          const size = localStorage.getItem(`${storageKey}-${side}`);
+          if (size) previewPane.style.setProperty(`--pane-${side}`, `${size}px`);
+        }
+      }
+
+      function startGraphResize(e, splitEl, previewPane, resizer, storageKey = "ns-graph-preview") {
         e.preventDefault();
-        const startY = e.clientY;
-        const startHeight = previewPane.getBoundingClientRect().height;
+        const row = getComputedStyle(splitEl).flexDirection === "row";
+        const side = row ? "width" : "height";
+        const position = (ev) => (row ? ev.clientX : ev.clientY);
+        const start = position(e);
+        const startSize = previewPane.getBoundingClientRect()[side];
         resizer.classList.add("dragging");
-        document.body.style.cursor = "row-resize";
+        document.body.style.cursor = row ? "col-resize" : "row-resize";
         document.body.style.userSelect = "none";
 
         const onMove = (ev) => {
-          const containerHeight = splitEl.getBoundingClientRect().height;
-          const delta = startY - ev.clientY; // dragging up grows the preview pane
-          const minHeight = 80;
-          const maxHeight = containerHeight - 100; // leave room for the graph itself
-          const newHeight = Math.max(
-            minHeight,
-            Math.min(maxHeight, startHeight + delta),
-          );
-          previewPane.style.flex = `0 0 ${newHeight}px`;
+          const container = splitEl.getBoundingClientRect()[side];
+          const delta = start - position(ev); // dragging up or left grows the preview pane
+          const min = row ? 280 : 80;
+          const max = container - (row ? 360 : 100); // leave room for the graph or list itself
+          const size = Math.max(min, Math.min(max, startSize + delta));
+          previewPane.style.setProperty(`--pane-${side}`, `${size}px`);
         };
         const onUp = () => {
           document.removeEventListener("mousemove", onMove);
@@ -2646,8 +2798,8 @@
           document.body.style.cursor = "";
           document.body.style.userSelect = "";
           localStorage.setItem(
-            storageKey,
-            String(previewPane.getBoundingClientRect().height),
+            `${storageKey}-${side}`,
+            String(previewPane.getBoundingClientRect()[side]),
           );
         };
         document.addEventListener("mousemove", onMove);
@@ -2683,8 +2835,7 @@
         );
         content.appendChild(splitEl);
 
-        const savedHeight = localStorage.getItem("ns-graph-preview-height");
-        if (savedHeight) previewPane.style.flex = `0 0 ${savedHeight}px`;
+        restorePaneSize(previewPane, "ns-graph-preview");
 
         try {
           const data = await fetchGraphData();

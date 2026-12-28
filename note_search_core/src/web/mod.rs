@@ -1,6 +1,7 @@
 mod find;
 mod preferences;
 mod preview;
+mod reveal;
 
 use axum::{
     extract::{Query, State},
@@ -128,6 +129,7 @@ pub async fn start_server(
         .route("/api/search", get(search_handler))
         .route("/api/find", get(find_handler))
         .route("/api/preview", get(preview::handler))
+        .route("/api/reveal", axum::routing::post(reveal::handler))
         .route("/api/tags", get(tags_handler))
         .route("/api/links", get(links_handler))
         .route("/api/attributes", get(attributes_handler))
