@@ -293,7 +293,10 @@
                  "markus greil, 2024-04-25"))
   (should (equal (note-search--plain
                   "**Bold** `x_y`  {noformat}a{noformat} [~har] [text](http://u) [[n|alias]] - [ ] todo %% c %%")
-                 "Bold x_y a @har text alias - [ ] todo")))
+                 "Bold x_y a @har text alias - [ ] todo"))
+  ;; Converted documents can have hundreds of thousands of characters on a line.
+  (should (< (car (benchmark-run 1 (note-search--plain (string-join (make-list 40000 "abcd") " "))))
+             2)))
 
 (ert-deftest note-search-test-folder-and-row ()
   (let ((note-search-notes-directory "/d/notes"))
