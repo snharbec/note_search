@@ -136,7 +136,7 @@ In `note-search-search`, `note-search-open-note`, `note-search-list`, `note-sear
 `note-search-live-search`, `C-c s` (sources) and `C-c t` (types) change it without losing the
 input; after a prefix argument that changes only the current search. To start with a limit, set `note-search-sources` or `note-search-result-types`.
 
-The agenda, backlinks in the note, the info panel, link completion and commands that look for files
+The agenda, backlinks in the note, the info panel and commands that look for files
 (`note-search-find-...`) are not limited. Types need a `note_search` with the `--type` option.
 
 Without a default key: `note-search-browser-history` (import browser history).
@@ -159,8 +159,9 @@ Without a default key: `note-search-browser-history` (import browser history).
 
 In insert state, `/` waits `note-search-insert-timeout` (0.6 s) for the next key; any other key
 (or no key) types a plain `/`. Typing `@` followed by the start of any word of a note name offers completion that inserts
-`[[name]]`: `@smith` finds `alice smith`, shown as `smith (alice smith)`. Typing `#` completes the
-tags of all sources, except in code blocks. Source code files are not offered as links.
+`[[name]]`: `@smith` finds `alice smith`, shown as `smith (alice smith)`. Only notes of
+the selected sources (`SPC n s o`, `note-search-sources`) are offered, and no source code files.
+Typing `#` completes the tags of all sources, except in code blocks.
 
 ### Backlinks in the note
 

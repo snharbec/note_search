@@ -720,11 +720,29 @@
         (funcall (plist-get (nthcdr 3 res) :exit-function) choice 'finished)
         (should (equal (buffer-string) "[[alex kleschenkow]]"))))))
 
-(ert-deftest note-search-test-parse-names ()
-  (should (equal (note-search--parse-names
-                  '("/n/Gabi_Haas.md\tperson\t" "/m/main.c\tcode\tc" "/n/code.md\tcode\t"
-                    "/j/gabi_haas.md\t\t"))
-                 '("gabi_haas" "code"))))
+(ert-deftest note-search-test-names-of-active-sources ()
+  (let ((old (default-toplevel-value 'note-search-sources))
+        note-search--names-cache note-search--names-sources)
+    (unwind-protect
+        (cl-flet ((names (more &rest active)
+                    (set-default-toplevel-value 'note-search-sources active)
+                    (note-search--names more)))
+          (note-search--set-names
+           '("/n/Gabi_Haas.md\tperson\t" "/m/main.c\tcode\tc" "/n/code.md\tcode\t"
+             "/j/eng-1.md\t\t" "/j/gabi_haas.md\t\t")
+           '(("notes" . "/n/") ("jira" . "/j/") ("mono" . "/m/")))
+          (should (equal note-search--names-cache '("gabi_haas" "code" "eng-1")))
+          (should (equal (names nil) '("gabi_haas" "code" "eng-1")))
+          (should (equal (names nil "notes") '("gabi_haas" "code")))
+          (should (equal (names nil "jira") '("gabi_haas" "eng-1")))
+          (should (equal (names '("jira") "notes") '("gabi_haas" "code" "eng-1")))
+          (names nil "notes")
+          (should-not (all-completions "eng" #'note-search--at-table))
+          (should-not (all-completions "1" #'note-search--at-table))
+          ;; Sources chosen for one search are added.
+          (let ((note-search-sources '("jira")))
+            (should (equal (note-search--names) '("gabi_haas" "code" "eng-1")))))
+      (set-default-toplevel-value 'note-search-sources old))))
 
 (ert-deftest note-search-test-tag-capf ()
   (let ((note-search-sources '("notes")) note-search--tags-cache used)

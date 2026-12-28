@@ -2526,27 +2526,54 @@ Line numbers are 1-based."
   "Note names (lowercase), newest first, for @ completion.
 Source code files are left out: nobody links to them by name.")
 
+(defvar note-search--names-sources nil
+  "Hash table from the names in `note-search--names-cache' to their sources.")
+
 (defvar note-search--tags-cache nil
   "Tags of all sources, for # completion in notes.")
 
 (defvar note-search--names-process nil)
 (defvar note-search--names-timer nil)
 
-(defun note-search--parse-names (lines)
-  "Names in \"FILE<TAB>TYPE<TAB>LANGUAGE\" LINES, without source code files."
-  (let (names)
+(defun note-search--source-dirs ()
+  "List of (NAME . DIRECTORY) of all data sources."
+  (delq nil (mapcar (lambda (line)
+                      (pcase (split-string line "\t")
+                        (`(,name ,dir . ,_) (cons name (file-name-as-directory dir)))))
+                    (note-search--lines "sources"))))
+
+(defun note-search--set-names (lines dirs)
+  "Fill the @ completion cache from \"FILE<TAB>TYPE<TAB>LANGUAGE\" LINES.
+Source code files are left out.  DIRS is from `note-search--source-dirs'."
+  (let ((sources (make-hash-table :test #'equal)) names)
     (dolist (line lines)
       (pcase-let ((`(,file ,type ,language) (split-string line "\t")))
         (unless (and (equal type "code") (not (member language '(nil ""))))
-          (push (downcase (note-search--note-name file)) names))))
-    (delete-dups (nreverse names))))
+          (let ((name (downcase (note-search--note-name file)))
+                (source (car (seq-find (lambda (dir) (string-prefix-p (cdr dir) file)) dirs))))
+            (push name names)
+            (cl-pushnew source (gethash name sources) :test #'equal)))))
+    (setq note-search--names-sources sources
+          note-search--names-cache (delete-dups (nreverse names)))))
+
+(defun note-search--names (&optional more)
+  "Note names in the active sources, those a search is limited to, and MORE.
+A search in one source can be for links to notes of another active one."
+  (let ((active (default-toplevel-value 'note-search-sources)))
+    (if (not (and active note-search-sources note-search--names-sources))
+        note-search--names-cache
+      (let ((sources (append active note-search-sources more)))
+        (seq-filter (lambda (name)
+                      (seq-intersection (gethash name note-search--names-sources) sources))
+                    note-search--names-cache)))))
 
 (defun note-search-refresh-names ()
   "Rebuild the @ completion cache in the background, and drop that for #."
   (interactive)
   (unless (process-live-p note-search--names-process)
     (let ((buf (generate-new-buffer " *note-search-names*"))
-          (default-directory (note-search-notes-dir)))
+          (default-directory (note-search-notes-dir))
+          (dirs (note-search--source-dirs)))
       (setq note-search--names-process
             (make-process
              :name "note-search-names"
@@ -2560,10 +2587,9 @@ Source code files are left out: nobody links to them by name.")
              (lambda (proc _event)
                (unless (process-live-p proc)
                  (when (zerop (process-exit-status proc))
-                   (setq note-search--tags-cache nil
-                         note-search--names-cache
-                         (note-search--parse-names
-                          (with-current-buffer buf (split-string (buffer-string) "\n" t)))))
+                   (setq note-search--tags-cache nil)
+                   (note-search--set-names
+                    (with-current-buffer buf (split-string (buffer-string) "\n" t)) dirs))
                  (kill-buffer buf))))))))
 
 (defun note-search--schedule-refresh ()
@@ -2577,7 +2603,7 @@ Source code files are left out: nobody links to them by name.")
       '(metadata (category . note-search-note)
                  (display-sort-function . identity)
                  (cycle-sort-function . identity))
-    (complete-with-action action note-search--names-cache string pred)))
+    (complete-with-action action (note-search--names) string pred)))
 
 (defun note-search--as-typed (string candidates)
   "Those CANDIDATES that start with STRING in any case, with STRING as typed.
@@ -2596,7 +2622,7 @@ Completion while typing offers only what starts with the typed text."
     (delq nil (mapcar (lambda (name)
                         (when-let* ((pos (string-match re name)))
                           (format "%s (%s)" (substring name (1+ pos)) name)))
-                      note-search--names-cache))))
+                      (note-search--names)))))
 
 (defun note-search--alias-name (choice)
   "The note name that CHOICE, from `note-search--at-table', stands for."
@@ -2612,7 +2638,7 @@ Completion while typing offers only what starts with the typed text."
   (if (or (string-empty-p string) (eq action 'metadata) (eq (car-safe action) 'boundaries))
       (note-search--names-table string pred action)
     (complete-with-action
-     action (note-search--as-typed string (append note-search--names-cache
+     action (note-search--as-typed string (append (note-search--names)
                                                   (note-search--name-aliases string)))
      string pred)))
 
@@ -2698,7 +2724,8 @@ Completion while typing offers only what starts with the typed text."
                 (delete-dups (mapcar #'note-search--key
                                      (if tag (or note-search--query-tags
                                                  (setq note-search--query-tags (note-search-tags)))
-                                       note-search--names-cache)))
+                                       (note-search--names
+                                        (plist-get (note-search--parse-search input) :sources)))))
                 :annotation-function (lambda (_) (if tag " tag" " note"))))
       (when (string-match "\\(?:\\`\\|\\s-\\)!?\\([^#@!:[:space:]][^:[:space:]]*\\):\\(\\S-*\\)\\'" input)
       (let ((attr (match-string 1 input)))
@@ -2766,7 +2793,8 @@ A name with a comma, which separates names, is left out."
       (note-search--names-table string pred action)
     (complete-with-action
      action (seq-remove (lambda (name) (string-search "," name))
-                        (note-search--underscored note-search--names-cache))
+                        (note-search--underscored
+                         (note-search--names note-search--query-sources)))
      string pred)))
 
 (defun note-search--search-tags-table (string pred action)
