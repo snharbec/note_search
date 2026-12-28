@@ -161,7 +161,7 @@ In insert state, `/` waits `note-search-insert-timeout` (0.6 s) for the next key
 (or no key) types a plain `/`. Typing `@` followed by the start of any word of a note name offers completion that inserts
 `[[name]]`: `@smith` finds `alice smith`, shown as `smith (alice smith)`. Only notes of
 the selected sources (`SPC n s o`, `note-search-sources`) are offered, and no source code files.
-Typing `#` completes the tags of all sources, except in code blocks.
+Typing `#` completes the tags of the selected sources, except in code blocks.
 
 ### Backlinks in the note
 
