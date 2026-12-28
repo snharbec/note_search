@@ -719,6 +719,8 @@ The page is laid out like a desktop search: search box on top, the *Refine* pane
 - **File names** — files where every word is part of the path, title, `#tag`, `@link` or an attribute (`people:alex`), newest first, like `note-search-open-note` in Emacs. `!word` leaves files out.
 - **Notes and todos** — the `--query` syntax.
 
+The categories show how many files match. *All* lists the best three of each, code last, and *Show all* the rest. Searches from four words on have no such numbers, as they only rank the best matches. The address of a search or an open file can be bookmarked; it doesn't include the ticked data sources.
+
 Each result shows the file name, the matching text and a picture: the image itself, or the first page of a PDF, Word or Excel file (also for a note converted from a file next to it). For notes, mails and code it is a small page with the start of the text. `◀` `▶` in the preview go through the marked words, `↑` `↓` select another result, and a double click or *Open* shows the whole file.
 
 Pages are rendered with `pdftoppm` (poppler) for PDFs and, for the other formats, Quick Look on macOS or LibreOffice (`soffice`) elsewhere, and kept in the user's cache directory (`note_search/previews`). Without these programs, results have an icon instead; HEIC and TIFF images need macOS.
