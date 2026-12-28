@@ -14,7 +14,7 @@ pub struct DatabaseService {
     /// Values of the `type` attribute to search; empty means all.
     pub types: Vec<String>,
     /// Further SQL condition on `markdown_data m` for searches.
-    condition: Option<String>,
+    pub(crate) condition: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
