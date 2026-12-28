@@ -1,3 +1,4 @@
+use crate::attribute_time::FILE_TIMES;
 use std::fmt;
 
 /// A parsed query expression for Obsidian-like search syntax.
@@ -8,7 +9,8 @@ use std::fmt;
 /// - `#tag` → tag search
 /// - `[attribute]` → attribute exists
 /// - `[attribute:value]` → attribute has value
-/// - `modified:<7d` → same as `[modified:<7d]` (see `modified::condition`)
+/// - `attribute:value` → same as `[attribute:value]`, for known attributes;
+///   `attribute:a,b` has one of the values
 /// - `(expr OR expr)` → OR grouping
 /// - `-term` / `NOT term` → exclusion
 /// - Implicit AND between all terms at the same level
@@ -101,15 +103,17 @@ enum Token {
     Not,
 }
 
-struct Tokenizer {
+struct Tokenizer<'a> {
     chars: Vec<char>,
+    attributes: &'a [String],
     pos: usize,
 }
 
-impl Tokenizer {
-    fn new(input: &str) -> Self {
+impl<'a> Tokenizer<'a> {
+    fn new(input: &str, attributes: &'a [String]) -> Self {
         Tokenizer {
             chars: input.chars().collect(),
+            attributes,
             pos: 0,
         }
     }
@@ -310,11 +314,17 @@ impl Tokenizer {
                     } else if !is_quoted && word == "NOT" {
                         // Uppercase only: "not" is too common as a search word.
                         tokens.push(Token::Not);
-                    } else if let Some(value) = word.strip_prefix("modified:").filter(|_| !is_quoted) {
-                        tokens.push(Token::Attribute {
-                            key: "modified".to_string(),
-                            value: Some(value.to_string()),
-                        });
+                    } else if let Some((key, values)) =
+                        attribute_values(&word, self.attributes).filter(|_| !is_quoted)
+                    {
+                        // No value, as while typing it, is ignored.
+                        let several = values.len() > 1;
+                        tokens.extend(several.then_some(Token::OpenParen));
+                        for (i, value) in values.into_iter().enumerate() {
+                            tokens.extend((i > 0).then_some(Token::Or));
+                            tokens.push(Token::Attribute { key: key.clone(), value: Some(value) });
+                        }
+                        tokens.extend(several.then_some(Token::CloseParen));
                     } else {
                         tokens.push(Token::Word(word));
                     }
@@ -452,8 +462,33 @@ impl Parser {
 /// - `"[status]"` → Attribute { key: "status", value: None }
 /// - `"[type:meeting]"` → Attribute { key: "type", value: Some("meeting") }
 /// - `"word1 (word2 OR word3)"` → And([Text("word1"), Or([Text("word2"), Text("word3")])])
+///
+/// `attribute:value` without brackets is text unless it is about the time of a
+/// file, as names of other attributes aren't known here (see
+/// `DatabaseService::parse_query`).
 pub fn parse_query(input: &str) -> Result<QueryExpr, String> {
-    let mut tokenizer = Tokenizer::new(input);
+    parse_query_with(input, &FILE_TIMES.map(str::to_string))
+}
+
+/// The attribute and the values of `attribute:value,value` if `word` is that
+/// with one of the `known` attributes.
+pub(crate) fn attribute_values(word: &str, known: &[String]) -> Option<(String, Vec<String>)> {
+    let (name, values) = word.split_once(':')?;
+    // `http://x` and `std::string` are words.
+    if values.starts_with([':', '/']) {
+        return None;
+    }
+    let key = known
+        .iter()
+        .find(|k| *k == name)
+        .or_else(|| known.iter().find(|k| k.to_lowercase() == name.to_lowercase()))?;
+    let values = values.split(',').filter(|v| !v.is_empty()).map(str::to_string).collect();
+    Some((key.clone(), values))
+}
+
+/// `parse_query`, but `attribute:value` works for the known `attributes`.
+pub(crate) fn parse_query_with(input: &str, attributes: &[String]) -> Result<QueryExpr, String> {
+    let mut tokenizer = Tokenizer::new(input, attributes);
     let tokens = tokenizer.tokenize()?;
     let mut parser = Parser::new(tokens);
     parser.parse()
@@ -802,6 +837,19 @@ mod tests {
                 QueryExpr::Attribute { key: "modified".to_string(), value: Some("2026".to_string()) },
             ]))
         );
+    }
+
+    #[test]
+    fn test_known_attributes_need_no_brackets() {
+        let known = ["status".to_string(), "Meeting-Start".to_string()];
+        let same = |a: &str, b: &str| assert_eq!(parse_query_with(a, &known), parse_query(b), "{a}");
+        same("x -Status:done", "x -[status:done]");
+        same("status:open,done x", "([status:open] OR [status:done]) x");
+        same("-status:open,done", "-([status:open] OR [status:done])");
+        same("meeting-start:<7d", "[Meeting-Start:<7d]");
+        same("x status:", "x");
+        same("\"status:done\" status::x status://x other:x", "\"status:done\" status::x status://x other:x");
+        assert_eq!(parse_query("status:done"), Ok(QueryExpr::Text("status:done".to_string())));
     }
 
     #[test]

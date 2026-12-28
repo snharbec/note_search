@@ -1,4 +1,4 @@
-//! The search filter `modified:`, by the time a file was changed.
+//! Search filters by time, such as `modified:<7d`.
 
 use crate::search_criteria::DateRange;
 use chrono::{DateTime, Duration, Local, Months, NaiveDate};
@@ -14,22 +14,55 @@ macro_rules! changed_sql {
 }
 pub(crate) use changed_sql;
 
-/// SQL on `markdown_data m` for the value of `modified:`, either an age
-/// (`<7d`: not older than 7 days, `>1y`: older than a year; units h, d, w, m,
-/// y) or a day, month, year or `DateRange` (`2026-12`, `>=2026-12-24`,
-/// `last_week`). `None` if there is no value yet; a wrong one matches nothing.
-pub fn condition(value: &str) -> Option<String> {
+const CREATED: &str = "COALESCE(CAST(strftime('%s', substr(json_extract(m.header_fields, '$.jira_created'), 1, 19)) AS INTEGER), m.created)";
+
+/// Attributes every file has, whatever its frontmatter says.
+pub const FILE_TIMES: [&str; 3] = ["modified", "updated", "created"];
+
+/// Whether `key:value` can only mean a time: the value is compared (`<7d`) or
+/// a `DateRange` like `last_week`, or the key is one of `FILE_TIMES`.
+pub fn is_time(key: &str, value: &str) -> bool {
+    FILE_TIMES.contains(&key.to_lowercase().as_str())
+        || value.starts_with(['<', '>'])
+        || DateRange::parse(value).is_some()
+}
+
+/// SQL on `markdown_data m` for files with attribute `key` in the time
+/// `value`: an age (`<7d`: not older than 7 days, `>1y`: older than a year;
+/// units h, d, w, m, y) or a day, month, year or `DateRange` (`2026-12`,
+/// `>=2026-12-24`, `last_week`). Without a value yet, all match. `None` if it
+/// is no time.
+pub fn condition(key: &str, value: &str) -> Option<String> {
     if value.trim_start_matches(['<', '>', '=']).trim().is_empty() {
-        return None;
+        return Some("1 = 1".to_string());
     }
-    let Some((from, to)) = bounds(value, Local::now()) else {
-        return Some("0 = 1".to_string());
+    let now = Local::now();
+    let (from, mut to) = bounds(value, now)?;
+    // "In the last 7 days" leaves out a `due` in the future.
+    let is_age = value.trim_end_matches(char::is_alphabetic).len() + 1 == value.len();
+    if is_age && to.is_none() && !FILE_TIMES.contains(&key.to_lowercase().as_str()) {
+        to = Some(now.timestamp() + 1);
+    }
+    let within = |time: &str| {
+        let limits = [(">=", from), ("<", to)];
+        let limits = limits.into_iter().filter_map(|(operator, limit)| Some(format!("{time} {operator} {}", limit?)));
+        limits.collect::<Vec<_>>().join(" AND ")
     };
-    let limits = [(">=", from), ("<", to)];
-    let limits = limits
-        .into_iter()
-        .filter_map(|(operator, time)| Some(format!("{} {operator} {}", changed_sql!(), time?)));
-    Some(limits.collect::<Vec<_>>().join(" AND "))
+    Some(match key.to_lowercase().as_str() {
+        "modified" | "updated" => within(changed_sql!()),
+        "created" => within(CREATED),
+        _ => {
+            // Times are local unless they say that they are UTC.
+            let time = "CAST(strftime('%s', substr(value, 1, 19), CASE WHEN value GLOB '*Z' OR value GLOB '*+00*' THEN '+0 days' ELSE 'utc' END) AS INTEGER)";
+            let path = key.replace('\'', "''").replace('"', "");
+            format!(
+                "EXISTS (SELECT 1 FROM (SELECT REPLACE(REPLACE(value, '[[', ''), ']]', '') AS value
+                   FROM json_each(m.header_fields, '$.\"{path}\"'))
+                 WHERE value GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' AND {})",
+                within(time)
+            )
+        }
+    })
 }
 
 /// The first second that matches and the first one after it that doesn't.
@@ -127,10 +160,11 @@ mod tests {
 
     #[test]
     fn test_condition() {
-        for unfinished in ["", "<", ">="] {
-            assert_eq!(condition(unfinished), None);
-        }
-        assert_eq!(condition("soon").as_deref(), Some("0 = 1"));
-        assert_eq!(condition("2026").unwrap().matches(" AND ").count(), 1);
+        assert_eq!(condition("due", "<").as_deref(), Some("1 = 1"));
+        assert_eq!(condition("due", "soon"), None);
+        let limits = |key: &str, value: &str| condition(key, value).unwrap().matches(" INTEGER) ").count();
+        assert_eq!((limits("due", "<7d"), limits("due", ">7d"), limits("due", ">=today")), (2, 1, 1));
+        assert!(is_time("due", "<soon") && is_time("Created", "2026") && is_time("due", "last_week"));
+        assert!(!is_time("due", "2026-12"));
     }
 }

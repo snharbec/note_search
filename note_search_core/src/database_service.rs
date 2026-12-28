@@ -1,5 +1,8 @@
 use crate::query_builder::{Parameter, QueryBuilder};
-use crate::query_parser::parse_query;
+use crate::attribute_time::FILE_TIMES;
+use crate::query_parser::{parse_query_with, QueryExpr};
+use regex::Regex;
+use std::sync::LazyLock;
 use crate::search_criteria::SearchCriteria;
 use chrono::{DateTime, Local};
 use rusqlite::{Connection, Result};
@@ -144,6 +147,37 @@ impl DatabaseService {
             types: Vec::new(),
             condition: None,
         }
+    }
+
+    /// Parses a `--query`, in which `attribute:value` works for all attributes
+    /// that a note has.
+    pub fn parse_query(&self, query: &str) -> std::result::Result<QueryExpr, String> {
+        parse_query_with(query, &self.attributes_in(query))
+    }
+
+    /// The attributes named in `query` as `attribute:value` that notes have.
+    pub(crate) fn attributes_in(&self, query: &str) -> Vec<String> {
+        static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([\p{L}_][\w.-]*):").unwrap());
+        let mut known: Vec<String> = FILE_TIMES.map(str::to_string).into();
+        let mut names: Vec<String> = NAME.captures_iter(query).map(|c| c[1].to_lowercase()).collect();
+        names.retain(|name| !known.contains(name));
+        if names.is_empty() || !std::path::Path::new(&self.database_path).exists() {
+            return known;
+        }
+        let found = self.connect().and_then(|conn| {
+            let marks = vec!["?"; names.len()].join(", ");
+            conn.prepare(&format!(
+                "SELECT DISTINCT j.key FROM markdown_data m, json_each(m.header_fields) j
+                 WHERE json_valid(m.header_fields) AND LOWER(j.key) IN ({marks})"
+            ))?
+            .query_map(rusqlite::params_from_iter(&names), |row| row.get(0))?
+            .collect::<Result<Vec<String>>>()
+        });
+        match found {
+            Ok(found) => known.extend(found),
+            Err(e) => eprintln!("Could not read the attributes: {e}"),
+        }
+        known
     }
 
     pub(crate) fn with_condition(mut self, condition: Option<String>) -> Self {
@@ -525,7 +559,7 @@ impl DatabaseService {
         &self,
         query_str: &str,
     ) -> std::result::Result<Vec<NoteResult>, String> {
-        let expr = parse_query(query_str).map_err(|e| format!("Query parse error: {}", e))?;
+        let expr = self.parse_query(query_str).map_err(|e| format!("Query parse error: {}", e))?;
         let criteria = SearchCriteria {
             database_path: self.database_path.clone(),
             query_expr: Some(expr),

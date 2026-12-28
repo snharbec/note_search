@@ -1515,10 +1515,12 @@
       //   [partial       -> attr-key   (no ':' yet: suggest attribute names)
       //   [key:partial   -> attr-value (suggest values for that attribute)
       // and, in every search, for words:
-      //   modified:<7d   -> modified   (a time, see MODIFIED_VALUES)
-      //   in:a / type:a  -> in, type   (not in the query syntax)
+      //   status:a,b     -> value      (of any attribute)
+      //   modified:<7d   -> time       (an attribute with times, see TIME_VALUES)
+      //   in:a           -> in         (not in the query syntax)
       //   mod            -> filter     (the name of a filter)
-      const MODIFIED_VALUES = {
+      //   :sta           -> filter     (any attribute)
+      const TIME_VALUES = {
         "<1d": "in the last 24 hours",
         "<7d": "in the last 7 days",
         "<1m": "in the last month",
@@ -1532,20 +1534,21 @@
         last_year: "",
         ">1y": "more than a year ago",
       };
-      const MODIFIED_UNITS = { d: "days", w: "weeks", m: "months", y: "years", h: "hours" };
+      const TIME_UNITS = { d: "days", w: "weeks", m: "months", y: "years", h: "hours" };
       const FILTER_NAMES = {
         "modified:": "when it was changed",
+        "created:": "when it was created",
         "in:": "data source",
         "type:": "type of file",
       };
       const autoDetails = {}; // explanations of suggestions
-      function modifiedValues(typed) {
+      function timeValues(typed) {
         const number = typed.match(/^([<>]=?)?(\d{1,3})$/);
         if (!number) {
-          Object.assign(autoDetails, MODIFIED_VALUES);
-          return Object.keys(MODIFIED_VALUES);
+          Object.assign(autoDetails, TIME_VALUES);
+          return Object.keys(TIME_VALUES);
         }
-        return Object.entries(MODIFIED_UNITS).map(([unit, name]) => {
+        return Object.entries(TIME_UNITS).map(([unit, name]) => {
           const older = (number[1] || "").startsWith(">");
           autoDetails[typed + unit] = older
             ? `more than ${number[2]} ${name} ago`
@@ -1576,7 +1579,16 @@
       let autoCtx = null;
 
       const filterNames = () =>
-        Object.keys(FILTER_NAMES).filter((name) => searchMode !== "query" || name === "modified:");
+        Object.keys(FILTER_NAMES).filter((name) => searchMode !== "query" || name !== "in:");
+      const FILE_TIMES = ["modified", "created", "updated"];
+      const attributeNames = () => [
+        ...new Set([...FILE_TIMES, ...attributeNameCache.filter((n) => /^[\p{L}_][\p{L}\p{N}_.-]*$/u.test(n))]),
+      ];
+      // The name of the attribute if `token` is `attribute:value`.
+      function attributeOf(token) {
+        const name = token.match(/^([^:"]+):(?![:/])/)?.[1].toLowerCase();
+        return name && attributeNames().find((n) => n.toLowerCase() === name);
+      }
 
       // Whitespace-bounded @/# token at the cursor (fallback when no
       // enclosing bracket is found by getEditContext).
@@ -1586,17 +1598,19 @@
         let end = cursorPos;
         while (end < value.length && !/\s/.test(value[end])) end++;
         const token = value.slice(start, end);
-        const filter =
-          token.match(/^(modified):/) ||
-          (searchMode !== "query" && token.match(/^(in|type):(?:.*,)?/));
-        if (filter) {
+        const source = searchMode !== "query" && token.startsWith("in:");
+        const key = source ? "in" : attributeOf(token);
+        if (key) {
+          const at = Math.max(token.indexOf(":"), token.lastIndexOf(",")) + 1;
           return {
-            kind: filter[1],
-            start: start + filter[0].length,
+            kind: source ? "in" : "value",
+            key,
+            start: start + at,
             end,
-            query: token.slice(filter[0].length),
+            query: token.slice(at),
           };
         }
+        if (token[0] === ":") return { kind: "filter", start, end, query: token };
         const sigil = token[0];
         if (token.length > 1 && filterNames().some((name) => name.startsWith(token)))
           return { kind: "filter", start, end, query: token };
@@ -1657,13 +1671,13 @@
         if (autoCtx.kind === "link") return `[[${val}]]`;
         if (autoCtx.kind === "tag") return `#${val}`;
         if (autoCtx.kind === "attr-value") return `${autoCtx.key}:${val}`;
-        if (["in", "type", "modified"].includes(autoCtx.kind)) return `${autoCtx.kind}:${val}`;
+        if (["in", "value", "time"].includes(autoCtx.kind)) return `${autoCtx.key}:${val}`;
         return val; // attr-key, filter
       }
 
       function detailFor(val) {
-        if (autoCtx.kind === "filter") return FILTER_NAMES[val];
-        return autoCtx.kind === "modified" ? autoDetails[val] : "";
+        if (autoCtx.kind === "filter") return FILTER_NAMES[val] || "";
+        return autoCtx.kind === "time" ? autoDetails[val] : "";
       }
 
       function renderAutocompleteList() {
@@ -1687,6 +1701,7 @@
           );
         });
         box.style.display = autoItems.length ? "block" : "none";
+        box.querySelector(".active")?.scrollIntoView({ block: "nearest" });
       }
 
       function moveAutoActive(delta) {
@@ -1712,7 +1727,7 @@
         if (ctx.kind === "link") inserted = `[[${value}]] `;
         else if (ctx.kind === "tag") inserted = `#${value} `;
         else if (ctx.kind === "attr-value") inserted = `[${ctx.key}:${value}] `;
-        else if (["in", "type", "modified"].includes(ctx.kind)) inserted = `${value} `;
+        else if (["in", "value", "time"].includes(ctx.kind)) inserted = `${value} `;
         else if (ctx.kind === "filter") {
           inserted = value; // its values are offered next
           isComplete = false;
@@ -1739,16 +1754,30 @@
           return;
         }
 
+        const typed = input.value;
         let source;
         if (ctx.kind === "tag") source = tagListCache;
         else if (ctx.kind === "link") source = linkListCache;
         else if (ctx.kind === "attr-key") source = attributeNameCache;
         else if (ctx.kind === "in") source = sourceList.map((s) => s.name);
-        else if (ctx.kind === "filter") source = filterNames();
-        else if (ctx.kind === "modified") source = modifiedValues(ctx.query);
-        else if (ctx.kind === "type") {
-          source = await fetchAttributeValues("type");
-          if (document.activeElement !== input) return;
+        else if (ctx.kind === "filter") {
+          const any = ctx.query[0] === ":";
+          source = any ? attributeNames().map((name) => `${name}:`) : filterNames();
+          ctx.query = ctx.query.replace(/^:/, "");
+        } else if (ctx.kind === "value") {
+          const values = FILE_TIMES.includes(ctx.key) ? [] : await fetchAttributeValues(ctx.key);
+          // The user may have kept typing (or blurred) while this awaited.
+          if (document.activeElement !== input || input.value !== typed) return;
+          const times = values.filter((v) => /^\d{4}-\d\d-\d\d/.test(v));
+          if (FILE_TIMES.includes(ctx.key) || times.length > values.length / 2) {
+            ctx.kind = "time";
+            source = timeValues(ctx.query);
+          } else {
+            // A space or comma would end the value.
+            source = values
+              .filter((v) => v.length <= 60 && !/[,#()"]/.test(v))
+              .map((v) => v.replace(/\s+/g, "_"));
+          }
         }
         else if (ctx.kind === "attr-value") {
           source = attributeValueCache[ctx.key];
@@ -1761,11 +1790,11 @@
 
         autoCtx = ctx;
         const q = ctx.query.toLowerCase();
-        autoItems = completions(source || [], ctx.query).slice(0, ctx.kind === "modified" ? 12 : 8);
+        autoItems = completions(source || [], ctx.query).slice(0, 50);
         // Nothing left to complete.
         if (autoItems.length === 1 && autoItems[0].toLowerCase() === q) autoItems = [];
         // "in" or "type" may just be a word: Enter then searches for it.
-        autoIndex = ctx.kind === "filter" ? -1 : 0;
+        autoIndex = ctx.kind === "filter" && input.value[ctx.start] !== ":" ? -1 : 0;
         renderAutocompleteList();
       }
 
@@ -1889,7 +1918,7 @@
       const SEARCH_MODES = {
         content: {
           placeholder: "Search in all text…",
-          hint: "Up to three words are searched as typed, longer phrases also by meaning. Limit with #tag, @note, in:source, type:document or modified:<7d.",
+          hint: "Up to three words are searched as typed, longer phrases also by meaning. Limit with #tag, @note, in:source, type:document, modified:<7d or any attribute:value.",
         },
         files: {
           placeholder: "Find a file…",
@@ -1897,7 +1926,7 @@
         },
         query: {
           placeholder: "Search notes, todos, tags…",
-          hint: "Try @orchard, #project, [[Some Note]], modified:<7d, or any word.",
+          hint: "Try @orchard, #project, [[Some Note]], modified:<7d, attribute:value, or any word.",
         },
       };
       let searchMode;
@@ -2085,7 +2114,11 @@
         const words = q
           .replace(/\[\[[^\]]*\]\]/g, " ")
           .split(/\s+/)
-          .filter((w) => w && !/^([#@!]|in:|type:|modified:)/.test(w))
+          .filter((w) => w && !/^([#@!]|in:|type:)/.test(w))
+          // Files are also found by a part of the value, which is shown.
+          .filter((w) => searchMode === "files" || !attributeOf(w))
+          .map((w) => w.replace(/^"(.*)"$/, "$1"))
+          .filter(Boolean)
           .sort((a, b) => b.length - a.length)
           .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
         return words.length ? new RegExp(`(${words.join("|")})`, "gi") : null;
@@ -2121,7 +2154,7 @@
               "🤷",
               "No results",
               (selectedSources() || [""]).length
-                ? wrongModified(q) || "Try other words, another category or more data sources"
+                ? wrongTime(q) || "Try other words, another category or more data sources"
                 : "No data source is ticked",
             ),
           );
@@ -2675,7 +2708,7 @@
 
         if (notes.length === 0 && todos.length === 0) {
           content.appendChild(
-            buildEmpty("🤷", "No results", wrongModified($("#search").value) || "Try a different query"),
+            buildEmpty("🤷", "No results", wrongTime($("#search").value) || "Try a different query"),
           );
           return;
         }
@@ -3505,6 +3538,11 @@
             ["modified:2026-12", "changed in that month; also a day (2026-12-24) or year (2026)"],
             ["modified:>=2026-12-01", "changed on that day or later; also >, < and <="],
             ["modified:last_week", "also today, yesterday, this_week, this_month, last_year, …"],
+            ["created:<30d", "the same for the time it was created and other attributes with a date, such as due:"],
+            ["type:document", "only this type, such as mail, image, code or meeting"],
+            ["status:done", "any attribute of your notes; type : to list them. _ stands for a space"],
+            ["status:open,done", "one of the values"],
+            ['"status:done"', "in quotes: search for it as text"],
           ],
         ],
         [
@@ -3512,7 +3550,6 @@
           "content",
           [
             ["in:jira", "only in this data source, even if it isn't ticked; in:jira,notes for several"],
-            ["type:document", "only this type; type:mail,image for several"],
           ],
         ],
         [
@@ -3528,7 +3565,7 @@
           "files",
           [
             ["plan orchard", "each word is part of the path, title, a tag, link or attribute"],
-            ["people:alex", "has the attribute"],
+            ["people:alex", "a part of the value is enough here"],
             ["!draft", "leaves files out"],
           ],
         ],
@@ -3537,8 +3574,8 @@
           "query",
           [
             ['"project alpha"', "exactly these words"],
-            ["[status]", "has the attribute"],
-            ["[type:meeting]", "the attribute has this value"],
+            ["[status]", "has the attribute, with any value"],
+            ["[people:Stefan Harbeck]", "same as people:stefan_harbeck"],
             ["(bug OR feature)", "one of them"],
             ["-#archived", "leaves notes out; also NOT before a word or group"],
           ],
@@ -3575,15 +3612,20 @@
       }
       const MODE_NAMES = { content: "Content", files: "File names", query: "query" };
 
-      // Explains a value of modified: that the server doesn't understand.
-      function wrongModified(q) {
-        const values = [...q.matchAll(/(?:^|[\s([-])modified:(?:[<>]=?)?([^\s)\]]+)/g)];
+      // Explains a time that the server doesn't understand.
+      function wrongTime(q) {
         const right =
           /^(\d{1,5}[hdwmy]|\d{4}(-\d\d(-\d\d)?|\d{4})?|today|yesterday|(this|last)_?(week|month|year))$/i;
-        const wrong = values.find(([, value]) => !right.test(value));
-        return wrong
-          ? `“modified:” can't be “${wrong[1]}”. Try modified:<7d, modified:2026-12 or modified:last_week`
-          : "";
+        for (const [, token] of q.matchAll(/(?:^|[\s([-])([^\s()[\]]+:[^\s()\]]+)/g)) {
+          const name = attributeOf(token);
+          if (!name) continue;
+          for (const typed of token.slice(name.length + 1).split(",")) {
+            const value = typed.replace(/^[<>]=?/, "");
+            if ((value !== typed || FILE_TIMES.includes(name)) && value && !right.test(value))
+              return `“${name}:” can't be “${typed}”. Try ${name}:<7d, ${name}:2026-12 or ${name}:last_week`;
+          }
+        }
+        return "";
       }
 
       // ---------- Empty / error / welcome ----------

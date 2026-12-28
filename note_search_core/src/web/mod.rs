@@ -11,7 +11,6 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use crate::query_parser::parse_query;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -213,19 +212,21 @@ async fn find_handler(
     Query(params): Query<FindParams>,
 ) -> Result<Json<find::Found>, (StatusCode, String)> {
     blocking(move || {
-        let input = find::Input::parse(&params.q);
+        let input = find::Input::parse(&params.q, &db_service.attributes_in(&params.q));
+        let files = params.mode.as_deref() == Some("files");
         // `in:` replaces the selected sources.
         let typed = (!input.sources.is_empty()).then(|| input.sources.join(","));
         let Some(db) = limit_sources(&db_service, typed.as_deref().or(params.sources.as_deref())) else {
             return Ok(Json(find::Found::default()));
         };
-        let db = db.with_condition(find::restriction(params.days, params.filter.as_deref().unwrap_or(""), &input));
+        let db = db.with_condition(find::restriction(params.days, params.filter.as_deref().unwrap_or(""), &input.conditions(files)));
         let newest = params.sort.as_deref() == Some("newest");
         let category = params.category.as_deref();
         let limit = params.limit.unwrap_or(find::FILES);
-        let found = match params.mode.as_deref() {
-            Some("files") => find::search_files(&db, &input, category, limit),
-            _ => find::search_content(&db, &input, category, limit, newest),
+        let found = if files {
+            find::search_files(&db, &input, category, limit)
+        } else {
+            find::search_content(&db, &input, category, limit, newest)
         };
         found
             .map(Json)
@@ -289,7 +290,7 @@ async fn search_handler(
     // Prefer the Obsidian-like `q` query string (it supports links, tags, attrs,
     // OR-groups). Fall back to legacy `text` for plain-word search.
     if let Some(q) = params.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        match parse_query(q) {
+        match db_service.parse_query(q) {
             Ok(expr) => criteria.query_expr = Some(expr),
             Err(e) => {
                 eprintln!("web: failed to parse query {:?}: {}", q, e);

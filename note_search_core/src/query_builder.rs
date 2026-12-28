@@ -1,11 +1,14 @@
 use crate::attribute_pair::AttributePair;
+use crate::attribute_time;
 use crate::query_parser::QueryExpr;
 use crate::search_criteria::{
     DateComparison, DateRange, DueDateCriteria, SearchCriteria, SortOrder,
 };
 use crate::markdown_parser::{compose_umlauts, stored_attribute_value, transliterate_umlauts};
 use chrono::NaiveDate;
+use regex::{Captures, Regex};
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 pub struct QueryBuilder {
     query: String,
@@ -797,18 +800,23 @@ impl QueryBuilder {
         self
     }
 
-    /// Convert a date string (YYYY-MM-DD or YYYYMMDD) to (start_of_day, end_of_day) Unix timestamps.
-    /// Returns None if the date string is invalid.
-    fn date_to_timestamp_range(date_str: &str) -> Option<(i64, i64)> {
-        let normalized = date_str.replace('-', "");
-        let date = NaiveDate::parse_from_str(&normalized, "%Y%m%d").ok()?;
-        let start = date
-            .and_hms_opt(0, 0, 0)?
-            .and_local_timezone(chrono::Local)
-            .unwrap()
-            .timestamp();
-        let end = start + 86400; // next day
-        Some((start, end))
+    /// SQL on `markdown_data m` for notes with one of the `values` of an
+    /// attribute, without parameters.
+    pub(crate) fn attribute_condition(key: &str, values: &[String]) -> String {
+        let mut builder = QueryBuilder::new();
+        let conditions: Vec<String> = values
+            .iter()
+            .map(|value| {
+                let expr = QueryExpr::Attribute { key: key.to_string(), value: Some(value.clone()) };
+                builder.expr_to_note_condition(&expr).0
+            })
+            .collect();
+        static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\?(\d+)").unwrap());
+        let literal = |found: &Captures| match &builder.parameters[found[1].parse::<usize>().unwrap() - 1] {
+            Parameter::Text(text) => format!("'{}'", text.replace('\'', "''")),
+            Parameter::Int(number) => number.to_string(),
+        };
+        format!("({})", PLACEHOLDER.replace_all(&conditions.join(" OR "), literal))
     }
 
     /// Convert a QueryExpr to a SQL condition string for todo queries.
@@ -846,32 +854,25 @@ impl QueryBuilder {
                 Target::Segment => self.segment_link_sql(link),
             },
             QueryExpr::Attribute { key, value } => {
-                let key_lower = key.to_lowercase();
                 match value {
-                    // `created`/`updated` are the epoch columns on the
-                    // joined `markdown_data` row, not frontmatter strings.
-                    Some(v) if key_lower == "created" || key_lower == "updated" => {
-                        match Self::date_to_timestamp_range(v) {
-                            Some((start, end)) => {
-                                let s = self.param(Parameter::Int(start as i32));
-                                let e = self.param(Parameter::Int(end as i32));
-                                format!("(m.{key_lower} >= {s} AND m.{key_lower} < {e})")
-                            }
-                            // Invalid date: match nothing
-                            None => "0 = 1".to_string(),
-                        }
-                    }
-                    Some(v) if key_lower == "modified" => {
-                        crate::modified::condition(v).unwrap_or_else(|| "1 = 1".to_string())
-                    }
+                    // Times. A wrong one matches nothing.
+                    Some(v) if attribute_time::is_time(key, v) => attribute_time::condition(key, v)
+                        .map_or("0 = 1".to_string(), |c| format!("({c})")),
                     // [attr:value] → the attribute is set to `value`, either
                     // directly (scalar) or as one element of an array.
                     // Segments use `segment_attributes`, which mirrors the
                     // note's frontmatter onto every segment.
-                    Some(v) => match target {
-                        Target::Segment => self.segment_attr_sql(key, v),
-                        _ => self.note_attr_sql(key, v),
-                    },
+                    Some(v) => {
+                        let equal = match target {
+                            Target::Segment => self.segment_attr_sql(key, v),
+                            _ => self.note_attr_sql(key, v),
+                        };
+                        // `2026-12` is also any day of that month.
+                        match attribute_time::condition(key, v).filter(|_| v.starts_with(|c: char| c.is_ascii_digit())) {
+                            Some(time) => format!("({equal} OR {time})"),
+                            None => equal,
+                        }
+                    }
                     // [attr] → the attribute key exists
                     None => {
                         let k = self.param(Parameter::Text(key.clone()));
