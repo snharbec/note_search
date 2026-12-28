@@ -974,10 +974,11 @@ follows the match."
                         text)
                 'note-search-loc (cons file lnum))))
 
-(defun note-search--ranked-args (phrase)
-  "note_search arguments for `note-search-ranked-search' with PHRASE."
+(defun note-search--ranked-args (phrase &optional format)
+  "note_search arguments for `note-search-ranked-search' with PHRASE.
+FORMAT replaces the output format."
   (list "search" phrase "--absolute-path" "--limit" "30"
-        "--format" "{start_line}\t{filename}\t{breadcrumb}\t{text}"))
+        "--format" (or format "{start_line}\t{filename}\t{breadcrumb}\t{text}")))
 
 (defun note-search--ranked-candidate (line)
   "Turn a ranked search result LINE into a candidate, or nil.
@@ -1496,11 +1497,13 @@ WORDS are regexps; the first match of any of them is always included."
 (defun note-search--search-candidate (line words)
   "Turn a ranked search result LINE into a match, or nil.
 That is a plist: :loc, the :title of the note, the :heading path as shown, the
-:text, and WORDS, the regexps to highlight.  See `note-search--search-rows'."
-  (when (string-match "\\`[0-9.]+  \\([0-9]+\\)\t\\([^\t]+\\)\t\\([^\t]*\\)\t\\(.*\\)\\'" line)
+:text, WORDS, the regexps to highlight, and the :similarity in meaning, a string
+or nil if unknown.  See `note-search--search-rows'."
+  (when (string-match "\\`[0-9.]+  \\([0-9]+\\)\t\\([^\t]+\\)\t\\([^\t]*\\)\t\\([^\t]*\\)\t\\(.*\\)\\'" line)
     (let* ((loc (cons (match-string 2 line) (string-to-number (match-string 1 line))))
            (file (car loc))
-           (text (match-string 4 line))
+           (similarity (match-string 4 line))
+           (text (match-string 5 line))
            (crumbs (cdr (split-string (match-string 3 line) " > ")))
            (note (string-match-p "\\.\\(md\\|markdown\\)\\'" file))
            (plain (if note
@@ -1525,6 +1528,7 @@ That is a plist: :loc, the :title of the note, the :heading path as shown, the
       (when (and heading (equal (car (last crumbs)) "Comments"))
         (setq crumbs (butlast crumbs)))
       (list :loc loc :title title :text text :words words
+            :similarity (and (string-match-p "\\`-?[0-9]" similarity) similarity)
             :heading
             (concat (mapconcat (lambda (crumb)
                                  (propertize (concat (funcall plain crumb) " > ") 'face 'shadow))
@@ -1533,7 +1537,8 @@ That is a plist: :loc, the :title of the note, the :heading path as shown, the
 
 (defun note-search--search-row (match first)
   "The row for MATCH, from `note-search--search-candidate'.
-The FIRST one of a note has its title and folder, others are indented."
+The FIRST one of a note has its title and folder, others are indented.
+In front is the similarity, if the match has one."
   (let* ((file (car (plist-get match :loc)))
          (words (plist-get match :words))
          (width (note-search--row-width))
@@ -1544,7 +1549,10 @@ The FIRST one of a note has its title and folder, others are indented."
                                         'face 'consult-file)
                             "  ")
                   "    "))
-         (left (concat start (plist-get match :heading)))
+         (similarity (plist-get match :similarity))
+         (left (concat (and similarity
+                            (propertize (format "%5s  " similarity) 'face 'shadow))
+                       start (plist-get match :heading)))
          (folder (if first (+ 2 (min 24 (string-width (note-search--folder file)))) 0))
          (text (concat left (note-search--snippet (plist-get match :text) words
                                                   (- width folder (string-width left))))))
@@ -1558,8 +1566,13 @@ Strings, from a list of notes, stay as they are."
   (if (stringp (car matches))
       matches
     ;; Not `seq-group-by': it orders the groups by their last elements.
-    (let ((notes (make-hash-table :test #'equal)) files)
+    (let ((notes (make-hash-table :test #'equal))
+          (scored (seq-some (lambda (match) (plist-get match :similarity)) matches))
+          files)
       (dolist (match matches)
+        ;; Without a similarity, keep the column free.
+        (when (and scored (null (plist-get match :similarity)))
+          (setq match (plist-put match :similarity "")))
         (let ((file (car (plist-get match :loc))))
           (unless (gethash file notes) (push file files))
           (push match (gethash file notes))))
@@ -1624,7 +1637,9 @@ Filters without any words list the matching notes, newest first."
        (append (if (string-empty-p phrase)
                    (note-search--list-args "")
                  ;; The space keeps a leading "-" from looking like an option.
-                 (note-search--ranked-args (concat " " phrase)))
+                 (note-search--ranked-args
+                  (concat " " phrase)
+                  "{start_line}\t{filename}\t{breadcrumb}\t{similarity}\t{text}"))
                (and tags (list "--tags" (string-join tags ",")))
                (and links (list "--links" (string-join links ","))))))))
 
