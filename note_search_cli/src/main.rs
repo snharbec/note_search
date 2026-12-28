@@ -281,7 +281,7 @@ enum Commands {
 
         /// For PDFs, transcribe pages with a local vision-language model
         /// (Ollama, minicpm-v by default - see OLLAMA_VISION_MODEL) instead of
-        /// lopdf's flat text extraction. Requires poppler's pdftoppm on PATH.
+        /// plain text extraction. Requires poppler's pdftoppm on PATH.
         #[arg(long = "vision")]
         vision: bool,
     },
@@ -294,7 +294,7 @@ enum Commands {
         input: Option<String>,
 
         /// For PDF sources, transcribe pages with a local vision-language
-        /// model instead of lopdf's flat text extraction (see `convert --vision`)
+        /// model instead of plain text extraction (see `convert --vision`)
         #[arg(long = "vision")]
         vision: bool,
     },
