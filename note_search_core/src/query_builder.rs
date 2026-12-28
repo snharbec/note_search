@@ -861,6 +861,9 @@ impl QueryBuilder {
                             None => "0 = 1".to_string(),
                         }
                     }
+                    Some(v) if key_lower == "modified" => {
+                        crate::modified::condition(v).unwrap_or_else(|| "1 = 1".to_string())
+                    }
                     // [attr:value] → the attribute is set to `value`, either
                     // directly (scalar) or as one element of an array.
                     // Segments use `segment_attributes`, which mirrors the
@@ -1967,6 +1970,25 @@ mod tests {
         conn.execute("DELETE FROM markdown_data WHERE filename = 'a.md'", [])?;
         assert!(notes_for(&db, text("beta")).is_empty());
         assert_eq!(seg("beta"), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn test_modified() -> Result<(), Box<dyn std::error::Error>> {
+        let temp_dir = TempDir::new()?;
+        let db_path = temp_dir.path().join("test.db");
+        let now = chrono::Local::now().timestamp();
+        for (name, days) in [("new.md", 1), ("old.md", 10)] {
+            let mut n = note(name, name, "apple");
+            n.updated = (now - days * 86400) as u64;
+            write_markdown_data_to_sqlite(&n, &db_path)?;
+        }
+        let db = DatabaseService::new(db_path.to_str().unwrap());
+        assert_eq!(notes_for(&db, query("apple modified:<7d")), vec!["new.md"]);
+        assert_eq!(notes_for(&db, query("modified:>7d")), vec!["old.md"]);
+        assert_eq!(notes_for(&db, query("-modified:<7d")), vec!["old.md"]);
+        assert_eq!(notes_for(&db, query("modified:<")).len(), 2);
+        assert!(notes_for(&db, query("modified:soon")).is_empty());
         Ok(())
     }
 

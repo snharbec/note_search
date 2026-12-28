@@ -219,7 +219,7 @@ async fn find_handler(
         let Some(db) = limit_sources(&db_service, typed.as_deref().or(params.sources.as_deref())) else {
             return Ok(Json(find::Found::default()));
         };
-        let db = db.with_condition(find::restriction(params.days, params.filter.as_deref().unwrap_or("")));
+        let db = db.with_condition(find::restriction(params.days, params.filter.as_deref().unwrap_or(""), &input));
         let newest = params.sort.as_deref() == Some("newest");
         let category = params.category.as_deref();
         let limit = params.limit.unwrap_or(find::FILES);

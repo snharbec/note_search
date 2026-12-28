@@ -3,6 +3,7 @@
 
 use super::preview;
 use crate::database_service::{is_short, DatabaseService, SegmentResult};
+use crate::modified::{self, changed_sql};
 use crate::sources::filter_sql;
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension};
@@ -46,21 +47,14 @@ fn category_sql(name: &str) -> String {
     }
 }
 
-/// When a file was changed. JIRA issues have the time of their import as
-/// `updated`, but the real one in the frontmatter.
-macro_rules! changed_sql {
-    () => {
-        "COALESCE(CAST(strftime('%s', substr(json_extract(m.header_fields, '$.jira_updated'), 1, 19)) AS INTEGER), m.updated)"
-    };
-}
-
 /// The attributes that can be ticked as filters, besides tags.
 const FACET_ATTRIBUTES: [&str; 2] = ["type", "people"];
 const FACETS_PER_GROUP: usize = 6;
 
 /// SQL on `markdown_data m` for files changed in the last `days` that have
-/// all `keys` (see `Facet::key`, separated by spaces).
-pub fn restriction(days: Option<u32>, keys: &str) -> Option<String> {
+/// all `keys` (see `Facet::key`, separated by spaces) and fulfil the
+/// `modified:` filters of the input.
+pub fn restriction(days: Option<u32>, keys: &str, input: &Input) -> Option<String> {
     let mut conditions: Vec<String> = days
         .map(|days| format!(
             "{} >= CAST(strftime('%s', 'now') AS INTEGER) - {days} * 86400",
@@ -68,6 +62,7 @@ pub fn restriction(days: Option<u32>, keys: &str) -> Option<String> {
         ))
         .into_iter()
         .collect();
+    conditions.extend(input.modified.iter().filter_map(|value| modified::condition(value)));
     for key in keys.split_whitespace() {
         let (json, path, value) = match (key.strip_prefix('#'), key.split_once(':')) {
             (Some(tag), _) => ("m.tags", "$".to_string(), tag),
@@ -194,6 +189,8 @@ pub struct Input {
     /// `in:a,b`: these sources instead of the selected ones.
     pub sources: Vec<String>,
     types: Vec<String>,
+    /// `modified:<7d` (see `modified::condition`), for `restriction`.
+    modified: Vec<String>,
 }
 
 impl Input {
@@ -207,6 +204,10 @@ impl Input {
                 continue;
             }
             let word = &token[0];
+            if let Some(value) = word.strip_prefix("modified:") {
+                parsed.modified.extend((!value.is_empty()).then(|| value.to_string()));
+                continue;
+            }
             let filters = [
                 ("#", &mut parsed.tags),
                 ("@", &mut parsed.links),
@@ -669,13 +670,14 @@ mod tests {
     #[test]
     fn test_parse_input() {
         assert_eq!(
-            Input::parse("ssh key #mac,os @my_note [[other note]] in:jira,notes type:mail # in:"),
+            Input::parse("ssh key #mac,os @my_note [[other note]] in:jira,notes type:mail modified:<7d # in: modified:"),
             Input {
                 words: words("ssh key"),
                 tags: words("mac os"),
                 links: vec!["my_note".into(), "other note".into()],
                 sources: words("jira notes"),
                 types: words("mail"),
+                modified: words("<7d"),
             }
         );
         assert!(Input::parse(" # ").is_empty());
@@ -834,7 +836,7 @@ mod tests {
             .unwrap();
         }
         let search = |keys: &str, newest| {
-            let db = db.clone().with_condition(restriction(None, keys));
+            let db = db.clone().with_condition(restriction(None, keys, &Input::default()));
             search_content(&db, &Input::parse("apple"), None, FILES, newest).unwrap()
         };
         let all = search("", false);
@@ -850,10 +852,18 @@ mod tests {
         assert_eq!(names, ["b.md", "c.md", "a.md"]); // the JIRA time is 200
 
         let recent = |days| {
-            let db = db.clone().with_condition(restriction(Some(days), ""));
+            let db = db.clone().with_condition(restriction(Some(days), "", &Input::default()));
             search_files(&db, &Input::default(), None, FILES).unwrap().matches.len()
         };
         assert_eq!((recent(1), recent(40000)), (0, 6));
+
+        let modified = |input: &str| {
+            let input = Input::parse(input);
+            let db = db.clone().with_condition(restriction(None, "", &input));
+            search_content(&db, &input, None, FILES, false).unwrap().matches.len()
+        };
+        assert_eq!((modified("apple modified:<7d"), modified("apple modified:>7d")), (0, 3));
+        assert_eq!((modified("modified:>7d"), modified("apple modified:soon")), (6, 0));
     }
 
     #[test]
