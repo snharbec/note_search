@@ -1,3 +1,7 @@
+mod find;
+mod preferences;
+mod preview;
+
 use axum::{
     extract::{Query, State},
     http::StatusCode,
@@ -25,6 +29,17 @@ struct SearchParams {
     attributes: Option<String>,
     /// Which results to return: `all` (default), `notes`, or `todos`.
     kind: Option<String>,
+    /// Data sources to search (comma-separated); all if missing.
+    sources: Option<String>,
+}
+#[derive(Deserialize)]
+struct FindParams {
+    q: String,
+    /// `content` (default) or `files`.
+    mode: Option<String>,
+    /// `note`, `document`, `spreadsheet`, `mail`, `image` or `code`.
+    category: Option<String>,
+    sources: Option<String>,
 }
 #[derive(Deserialize)]
 struct NoteParams {
@@ -47,6 +62,10 @@ struct NoteViewResponse {
     title: String,
     content: String,
     backlinks: Vec<String>,
+    /// Whether `/api/preview` can show the file.
+    preview: bool,
+    #[serde(rename = "type")]
+    kind: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -91,35 +110,47 @@ pub async fn start_server(
         for source in &import {
             eprintln!("  watch: re-importing '{}' every 60s", source.dir.display());
         }
-        std::thread::spawn(move || watch_and_reimport(&import, &watch_db_path));
+        let selected = selected.clone();
+        std::thread::spawn(move || watch_and_reimport(import, &selected, &watch_db_path));
     }
+
+    let preferences = Router::new()
+        .route(
+            "/api/sources",
+            get(preferences::list_handler).put(preferences::save_handler),
+        )
+        .with_state(preferences::Preferences::new(&database, &selected));
 
     let app = Router::new()
         .route("/", get(index_handler))
         .route("/api/search", get(search_handler))
+        .route("/api/find", get(find_handler))
+        .route("/api/preview", get(preview::handler))
         .route("/api/tags", get(tags_handler))
         .route("/api/links", get(links_handler))
         .route("/api/attributes", get(attributes_handler))
         .route("/api/attribute-values", get(attribute_values_handler))
         .route("/api/graph", get(graph_handler))
         .route("/api/note", get(move |state, query| note_handler(state, query, note_dir)))
-        .with_state(db_service);
+        .with_state(db_service)
+        .merge(preferences);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     println!("Web server running on http://{}", addr);
     
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
-    axum::serve(listener, app).await.unwrap();
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
 }
 
 /// Periodically re-imports `sources` into `db_path`, mirroring `import --watch`.
-/// Runs on its own OS thread for the lifetime of the web server.
-fn watch_and_reimport(sources: &[Source], db_path: &str) {
+/// Runs on its own OS thread for the lifetime of the web server. Follows
+/// changes of the sources in the config file (`selected`: names, empty = all).
+fn watch_and_reimport(mut sources: Vec<Source>, selected: &[String], db_path: &str) {
     let db_path = std::path::Path::new(db_path);
     let mut file_mtimes = std::collections::HashMap::new();
 
     loop {
-        for source in sources {
+        for source in &sources {
             if let Err(e) =
                 crate::commands::import::do_import_with_tracking(source, db_path, &mut file_mtimes, false)
             {
@@ -128,7 +159,63 @@ fn watch_and_reimport(sources: &[Source], db_path: &str) {
         }
         crate::commands::import::retry_missing_embeddings(db_path);
         std::thread::sleep(std::time::Duration::from_secs(60));
+
+        match crate::sources::configured() {
+            Ok(mut configured) => {
+                configured.retain(|s| selected.is_empty() || selected.contains(&s.name));
+                if !configured.is_empty() {
+                    sources = configured;
+                }
+            }
+            Err(e) => eprintln!("web watch: {e}"),
+        }
     }
+}
+
+/// Runs `work` where it may block: on the database, a program or Ollama.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, (StatusCode, String)> + Send + 'static,
+) -> Result<T, (StatusCode, String)> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|e| Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())))
+}
+
+/// `db` limited to those of the `requested` sources (comma-separated, `None`
+/// = all) that the server offers. `None` if there are none.
+fn limit_sources(db: &DatabaseService, requested: Option<&str>) -> Option<DatabaseService> {
+    let Some(requested) = requested else {
+        return Some(db.clone());
+    };
+    let sources: Vec<String> = requested
+        .split(',')
+        .filter(|s| !s.is_empty() && (db.sources.is_empty() || db.sources.iter().any(|d| d == s)))
+        .map(str::to_string)
+        .collect();
+    (!sources.is_empty()).then(|| db.clone().with_sources(&sources))
+}
+
+async fn find_handler(
+    State(db_service): State<Arc<DatabaseService>>,
+    Query(params): Query<FindParams>,
+) -> Result<Json<find::Found>, (StatusCode, String)> {
+    blocking(move || {
+        let input = find::Input::parse(&params.q);
+        // `in:` replaces the selected sources.
+        let typed = (!input.sources.is_empty()).then(|| input.sources.join(","));
+        let Some(db) = limit_sources(&db_service, typed.as_deref().or(params.sources.as_deref())) else {
+            return Ok(Json(find::Found::default()));
+        };
+        let category = params.category.as_deref();
+        let found = match params.mode.as_deref() {
+            Some("files") => find::search_files(&db, &input, category),
+            _ => find::search_content(&db, &input, category),
+        };
+        found
+            .map(Json)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {e}")))
+    })
+    .await
 }
 
 async fn index_handler() -> Html<&'static str> {
@@ -139,6 +226,9 @@ async fn search_handler(
     State(db_service): State<Arc<DatabaseService>>,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchResponse>, (StatusCode, String)> {
+    let Some(db_service) = limit_sources(&db_service, params.sources.as_deref()) else {
+        return Ok(Json(SearchResponse { notes: Vec::new(), todos: Vec::new() }));
+    };
     let mut criteria = SearchCriteria::default();
 
     // Prefer the Obsidian-like `q` query string (it supports links, tags, attrs,
@@ -303,13 +393,19 @@ async fn note_handler(
     
     let full_path = Path::new(&note_dir).join(&params.filename);
     
-    let (title, body): (Option<String>, String) = conn
+    let (title, body, fields): (Option<String>, String, Option<String>) = conn
         .query_row(
-            "SELECT title, body FROM markdown_data WHERE filename = ?",
+            "SELECT title, body, header_fields FROM markdown_data WHERE filename = ?",
             [&params.filename],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
-        .unwrap_or_else(|_| (Some("Not found".to_string()), format!("Could not find: {} (Path: {})", params.filename, full_path.display())));
+        .unwrap_or_else(|_| (Some("Not found".to_string()), format!("Could not find: {} (Path: {})", params.filename, full_path.display()), None));
+    // No fields: not found.
+    let fields: Option<serde_json::Value> = fields.and_then(|f| serde_json::from_str(&f).ok());
+    let preview = fields
+        .as_ref()
+        .is_some_and(|f| preview::original(&params.filename, f).is_some());
+    let kind = fields.and_then(|f| f["type"].as_str().map(str::to_string));
 
     let backlinks = get_backlinks(Path::new(&db_service.database_path), &params.filename, &db_service.sources).unwrap_or_default();
     
@@ -320,6 +416,8 @@ async fn note_handler(
         title: title.unwrap_or_default(),
         content,
         backlinks,
+        preview,
+        kind,
     })
 }
 
@@ -375,6 +473,21 @@ async fn attribute_values_handler(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_limit_sources() {
+        let sources = |served: &[&str], requested: Option<&str>| {
+            let served: Vec<String> = served.iter().map(|s| s.to_string()).collect();
+            limit_sources(&DatabaseService::new("x").with_sources(&served), requested)
+                .map(|db| db.sources.join(","))
+        };
+        assert_eq!(sources(&[], None).as_deref(), Some(""));
+        assert_eq!(sources(&[], Some("a,b")).as_deref(), Some("a,b"));
+        // Never "all" when nothing is left.
+        assert_eq!(sources(&[], Some("")), None);
+        assert_eq!(sources(&["a"], Some("a,b")).as_deref(), Some("a"));
+        assert_eq!(sources(&["a"], Some("b")), None);
+    }
 
     #[test]
     fn test_graph_edges_resolve_by_basename_and_filename_skip_unresolved() {

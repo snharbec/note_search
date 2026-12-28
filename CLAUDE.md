@@ -141,6 +141,10 @@ Code is written without embeddings; `import::add_missing_embeddings` fills them 
 - `web/mod.rs` — small `axum` server (`start_server`): serves one embedded HTML page (`GET /`) and
   a JSON API (`/api/search`, `/api/note`, `/api/tags`, `/api/links`, `/api/graph`) over the same
   `DatabaseService` the CLI uses. Supports `--watch` to keep the DB in sync while serving.
+  `web/find.rs` (`/api/find`) mirrors the Emacs commands `note-search-search` and
+  `note-search-open-note`; `web/preview.rs` renders first pages; `web/preferences.rs` edits the
+  config's sources (`sources::save`) and must stay limited to local clients. Handlers that may reach
+  Ollama or start a program must run in `web::blocking`.
 - `lua/note_search/` — Neovim front-end; calls the compiled binary as a subprocess and parses its
   output. Not part of the Cargo workspace; edited/tested independently of `cargo test`.
 - `emacs/note-search.el` — Emacs front-end with the same features as the Lua plugin; keep the two

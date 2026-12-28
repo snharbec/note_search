@@ -6,6 +6,7 @@
 //! from `[Code]` for directories with source code. All of them share one
 //! database; `markdown_data.source` says which one a note belongs to.
 
+use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 /// Name of the source for `NOTE_SEARCH_DIR`.
@@ -85,6 +86,106 @@ pub fn configured() -> Result<Vec<Source>, String> {
     sources.extend(parse_sources(&content)?);
     check_overlap(&sources)?;
     Ok(sources)
+}
+
+/// A source as entered by the user; `dir` may start with `~/`.
+#[derive(Debug, Deserialize)]
+pub struct SourceEntry {
+    pub name: String,
+    pub dir: String,
+    #[serde(default)]
+    pub code: bool,
+}
+
+/// Make `entries` the sources of the config file and return those that are
+/// new or have another directory. The rest of the file stays as it is.
+pub fn save(entries: &[SourceEntry]) -> Result<Vec<Source>, String> {
+    let path = crate::commands::mapping::config_path();
+    let content = match std::fs::read_to_string(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("Cannot read {}: {}", path.display(), e))
+        }
+        content => content.unwrap_or_default(),
+    };
+    let old = parse_sources(&content)?;
+    let content = replace_sources(&content, entries)?;
+    let new = parse_sources(&content)?;
+
+    let mut all = new.clone();
+    if let Some(dir) = std::env::var("NOTE_SEARCH_DIR").ok().filter(|dir| !dir.is_empty()) {
+        all.push(Source::notes(dir));
+    }
+    check_overlap(&all)?;
+    let added: Vec<Source> = new.into_iter().filter(|s| !old.contains(s)).collect();
+    if let Some(source) = added.iter().find(|s| !s.dir.is_dir()) {
+        return Err(format!("'{}' is not an existing directory", source.dir.display()));
+    }
+
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&path, content).map_err(|e| format!("Cannot write {}: {}", path.display(), e))?;
+    Ok(added)
+}
+
+/// `config` with `entries` as its only sources. Lines of sources that didn't
+/// change are kept, as are comments and other sections.
+fn replace_sources(config: &str, entries: &[SourceEntry]) -> Result<String, String> {
+    let mut wanted: Vec<(Source, String)> = Vec::new();
+    for entry in entries {
+        let line = format!("{}={}", entry.name.trim(), entry.dir.trim());
+        let section = if entry.code { "[Code]" } else { "[Sources]" };
+        // Exactly one source: neither a comment nor several lines.
+        match parse_sources(&format!("{section}\n{line}"))?.as_slice() {
+            [source] if !line.contains(char::is_control) => wanted.push((source.clone(), line)),
+            _ => return Err(format!("Invalid source '{line}'")),
+        }
+    }
+    let expected: Vec<Source> = wanted.iter().map(|(source, _)| source.clone()).collect();
+
+    let mut lines: Vec<String> = Vec::new();
+    let mut section = "";
+    for line in config.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            section = trimmed;
+        } else if matches!(section, "[Sources]" | "[Code]") {
+            if let [source] = parse_sources(&format!("{section}\n{trimmed}"))?.as_slice() {
+                match wanted.iter().position(|(s, _)| s == source) {
+                    Some(index) => wanted.remove(index),
+                    None => continue,
+                };
+            }
+        }
+        lines.push(line.to_string());
+    }
+    for (source, line) in wanted {
+        let section = if source.code { "[Code]" } else { "[Sources]" };
+        match lines.iter().position(|l| l.trim() == section) {
+            Some(start) => {
+                // After the section's last line, before the blank ones.
+                let end = lines[start + 1..]
+                    .iter()
+                    .position(|l| l.trim().starts_with('['))
+                    .map_or(lines.len(), |n| start + 1 + n);
+                let used = lines[..end].iter().rposition(|l| !l.trim().is_empty());
+                lines.insert(used.map_or(end, |n| n + 1), line);
+            }
+            None => {
+                if !lines.is_empty() {
+                    lines.push(String::new());
+                }
+                lines.extend([section.to_string(), line]);
+            }
+        }
+    }
+
+    let config = lines.join("\n") + "\n";
+    let result = parse_sources(&config)?;
+    if result.len() != expected.len() || !expected.iter().all(|s| result.contains(s)) {
+        return Err("The sources cannot be written to the config file".to_string());
+    }
+    Ok(config)
 }
 
 fn parse_sources(config: &str) -> Result<Vec<Source>, String> {
@@ -218,6 +319,40 @@ mod tests {
             vec![Source::new("a", "/a"), Source::code("b", "/b")]
         );
         assert!(parse_sources("[Sources]\na=/a\n[Code]\na=/b\n").is_err());
+    }
+
+    #[test]
+    fn test_replace_sources() {
+        let entry = |name: &str, dir: &str, code: bool| SourceEntry {
+            name: name.to_string(),
+            dir: dir.to_string(),
+            code,
+        };
+        let home = std::env::var("HOME").unwrap();
+        let config = "[Mapping]\na=b\n\n[Sources]\n; mine\njira = ~/jira\nold=/old\n\n[Tags]\nx=y\n";
+        assert_eq!(
+            replace_sources(
+                config,
+                &[
+                    entry("jira", &format!("{home}/jira"), false),
+                    entry("new", "/new", false),
+                    entry("src", "~/src", true),
+                ]
+            )
+            .unwrap(),
+            "[Mapping]\na=b\n\n[Sources]\n; mine\njira = ~/jira\nnew=/new\n\n[Tags]\nx=y\n\n[Code]\nsrc=~/src\n"
+        );
+        assert_eq!(replace_sources("", &[entry("a", "/a", false)]).unwrap(), "[Sources]\na=/a\n");
+        for bad in [
+            entry("notes", "/x", false),
+            entry("", "/x", false),
+            entry("#a", "/x", false),
+            entry("a", "relative", false),
+            entry("a", "/x\n[Tags]\nb=c", false),
+        ] {
+            assert!(replace_sources(config, &[bad]).is_err());
+        }
+        assert!(replace_sources("", &[entry("a", "/a", false), entry("a", "/b", false)]).is_err());
     }
 
     #[test]
