@@ -34,6 +34,8 @@ struct SearchParams {
 }
 #[derive(Deserialize)]
 struct FindParams {
+    /// How many files to return.
+    limit: Option<usize>,
     q: String,
     /// `content` (default) or `files`.
     mode: Option<String>,
@@ -206,9 +208,10 @@ async fn find_handler(
             return Ok(Json(find::Found::default()));
         };
         let category = params.category.as_deref();
+        let limit = params.limit.unwrap_or(find::FILES);
         let found = match params.mode.as_deref() {
-            Some("files") => find::search_files(&db, &input, category),
-            _ => find::search_content(&db, &input, category),
+            Some("files") => find::search_files(&db, &input, category, limit),
+            _ => find::search_content(&db, &input, category, limit),
         };
         found
             .map(Json)

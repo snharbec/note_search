@@ -2,7 +2,7 @@
 //! `note-search-search` (content) and `note-search-open-note` (files).
 
 use super::preview;
-use crate::database_service::{DatabaseService, SegmentResult};
+use crate::database_service::{is_short, DatabaseService, SegmentResult};
 use crate::sources::filter_sql;
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension};
@@ -12,9 +12,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::LazyLock;
 
-/// Sections a content search ranks; those of one file become one match.
+/// Sections a content search by meaning ranks; those of one file become one match.
 const MAX_SECTIONS: usize = 60;
-const MAX_FILES: usize = 100;
+/// Files returned unless a request asks for more.
+pub const FILES: usize = 50;
+/// Files per category if all categories are shown.
+const GROUP_FILES: usize = 3;
 /// Characters of a section shown, and how many of them before the match.
 const SNIPPET: usize = 320;
 const SNIPPET_LEAD: usize = 80;
@@ -44,9 +47,15 @@ fn category_sql(name: &str) -> String {
 #[derive(Debug, Default, Serialize)]
 pub struct Found {
     pub matches: Vec<Match>,
-    /// Matching files per category, also those not in `matches`. For a content
-    /// search with a category, only that one is counted.
+    /// Matching files per category, also those not in `matches`.
     pub counts: BTreeMap<&'static str, usize>,
+    /// Whether `matches` has the best files of each category, one after the other.
+    pub grouped: bool,
+    /// Whether no section has all the words, so that these have any of them.
+    pub any_word: bool,
+    /// Whether the search ranks sections and stops after the best ones. There
+    /// is no number of matching files then, and `counts` is empty.
+    pub best_only: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -119,56 +128,103 @@ impl Input {
     }
 }
 
-/// Sections that best match the words, by keyword and by meaning, grouped by
-/// file. Filters without words list the matching files, newest first.
-/// `only` is the category to search.
+/// Files with sections that match the words, best first. Filters without words
+/// list the matching files, newest first. `only` is the category to search.
+/// Without one, a short search shows the best files of each category, so that
+/// one with many matches doesn't hide the others.
 pub fn search_content(
     db: &DatabaseService,
     input: &Input,
     only: Option<&str>,
+    limit: usize,
 ) -> rusqlite::Result<Found> {
     if input.is_empty() {
         return Ok(Found::default());
     }
     if input.words.is_empty() {
-        return search_files(db, input, only);
+        return search_files(db, input, only, limit);
     }
-    let sections = db
-        .clone()
-        .with_types(&input.types)
-        .with_condition(only.map(category_sql))
-        .search_hybrid(&input.words.join(" "), &input.tags, &input.links, MAX_SECTIONS)?;
-
+    let db = db.clone().with_types(&input.types);
     let conn = db.connect()?;
-    let mut matches: Vec<Match> = Vec::new();
-    let mut position: HashMap<String, usize> = HashMap::new();
-    for (section, _) in sections {
-        let index = match position.get(&section.filename) {
-            Some(&index) => index,
-            None => {
-                let Some(row) = conn
-                    .query_row(
-                        &format!("SELECT {COLUMNS} FROM markdown_data WHERE filename = ?1"),
-                        [&section.filename],
-                        FileRow::read,
-                    )
-                    .optional()?
-                else {
-                    continue;
-                };
-                position.insert(section.filename.clone(), matches.len());
-                let title = row.display_title(&conn)?;
-                matches.push(row.into_match(title, &conn)?);
-                matches.len() - 1
+    let phrase = input.words.join(" ");
+    let mut result = Found::default();
+    let mut files;
+    if is_short(&phrase) {
+        let (sections, any_word) = db.search_words(&phrase, &input.tags, &input.links)?;
+        result.any_word = any_word;
+        files = by_file(sections);
+        let mut stmt = conn.prepare(
+            "SELECT json_extract(header_fields, '$.type') FROM markdown_data WHERE filename = ?1",
+        )?;
+        let mut categories = Vec::new();
+        for (filename, _) in &files {
+            // Not a text if a note has several types.
+            let kind: Option<String> =
+                stmt.query_row([filename], |row| Ok(row.get(0).unwrap_or_default()))?;
+            let category = category(kind.as_deref());
+            *result.counts.entry(category).or_default() += 1;
+            categories.push(category);
+        }
+        result.grouped = only.is_none() && result.counts.len() > 1;
+        if result.grouped {
+            let mut groups: Vec<(&str, Vec<_>)> = Vec::new();
+            for (file, category) in files.into_iter().zip(categories) {
+                match groups.iter_mut().find(|(name, _)| *name == category) {
+                    Some((_, group)) if group.len() == GROUP_FILES => {}
+                    Some((_, group)) => group.push(file),
+                    None => groups.push((category, vec![file])),
+                }
             }
+            // Code would often come first only because there is so much of it.
+            groups.sort_by_key(|(name, _)| *name == "code");
+            files = groups.into_iter().flat_map(|(_, group)| group).collect();
+        } else {
+            let mut categories = categories.into_iter();
+            files.retain(|_| {
+                let category = categories.next();
+                only.is_none() || category == only
+            });
+            files.truncate(limit);
+        }
+    } else {
+        result.best_only = true;
+        let sections = db
+            .with_condition(only.map(category_sql))
+            .search_hybrid(&phrase, &input.tags, &input.links, MAX_SECTIONS)?;
+        files = by_file(sections.into_iter().map(|(section, _)| section).collect());
+    }
+
+    for (filename, sections) in files {
+        let Some(row) = conn
+            .query_row(
+                &format!("SELECT {COLUMNS} FROM markdown_data WHERE filename = ?1"),
+                [&filename],
+                FileRow::read,
+            )
+            .optional()?
+        else {
+            continue;
         };
-        matches[index].hits.push(hit(&section, &input.words));
+        let title = row.display_title(&conn)?;
+        let mut found = row.into_match(title, &conn)?;
+        found.hits = sections.iter().map(|s| hit(s, &input.words)).collect();
+        result.matches.push(found);
     }
-    let mut counts = BTreeMap::new();
-    for found in &matches {
-        *counts.entry(category(found.kind.as_deref())).or_default() += 1;
+    Ok(result)
+}
+
+/// The sections of each file, in the order of the files' first ones.
+fn by_file(sections: Vec<SegmentResult>) -> Vec<(String, Vec<SegmentResult>)> {
+    let mut files: Vec<(String, Vec<SegmentResult>)> = Vec::new();
+    let mut position: HashMap<String, usize> = HashMap::new();
+    for section in sections {
+        let index = *position.entry(section.filename.clone()).or_insert(files.len());
+        if index == files.len() {
+            files.push((section.filename.clone(), Vec::new()));
+        }
+        files[index].1.push(section);
     }
-    Ok(Found { matches, counts })
+    files
 }
 
 /// Files where every word is part of the path, the title, a tag, a link or
@@ -177,6 +233,7 @@ pub fn search_files(
     db: &DatabaseService,
     input: &Input,
     only: Option<&str>,
+    limit: usize,
 ) -> rusqlite::Result<Found> {
     let prefixed = |prefix: &str, values: &[String]| -> Vec<String> {
         values.iter().map(|v| format!("{prefix}{}", key(v))).collect()
@@ -213,7 +270,7 @@ pub fn search_files(
         }
         let category = category(row.kind().as_deref());
         *result.counts.entry(category).or_default() += 1;
-        if only.is_some_and(|only| only != category) || result.matches.len() == MAX_FILES {
+        if only.is_some_and(|only| only != category) || result.matches.len() >= limit {
             continue;
         }
         // What matched, where the name doesn't show it.
@@ -506,7 +563,7 @@ mod tests {
             )
             .unwrap();
         }
-        let found = search_files(&db, &Input::parse("big"), Some("image")).unwrap();
+        let found = search_files(&db, &Input::parse("big"), Some("image"), FILES).unwrap();
         assert_eq!(found.matches.len(), 1);
         assert_eq!(found.matches[0].filename, "big.png");
         let counts: Vec<_> = found.counts.into_iter().collect();
@@ -526,10 +583,53 @@ mod tests {
     }
 
     #[test]
+    fn test_search_content_counts_and_groups() {
+        let (_dir, db) = database();
+        let conn = db.connect().unwrap();
+        for i in 0..9 {
+            let (name, kind) = if i < 5 { (format!("{i}.c"), "code") } else { (format!("{i}.pdf"), "document") };
+            conn.execute(
+                "INSERT INTO markdown_data (filename, title, source, header_fields, links, tags, todo_count, link_count)
+                 VALUES (?1, ?1, 'notes', json_object('type', ?2), '[]', '[]', 0, 0)",
+                [&name, kind],
+            )
+            .unwrap();
+            for line in [1, 5] {
+                conn.execute(
+                    "INSERT INTO segments (filename, start_line, end_line, text, breadcrumb) VALUES (?1, ?2, ?2, 'red apple', '')",
+                    rusqlite::params![name, line],
+                )
+                .unwrap();
+            }
+        }
+        let search = |input: &str, only, limit| {
+            let found = search_content(&db, &Input::parse(input), only, limit).unwrap();
+            let names: Vec<_> = found.matches.iter().map(|m| m.filename.clone()).collect();
+            (names, found)
+        };
+        let (names, found) = search("apple", None, FILES);
+        assert!(found.grouped && !found.any_word && !found.best_only);
+        assert_eq!(names, ["5.pdf", "6.pdf", "7.pdf", "0.c", "1.c", "2.c"]);
+        assert_eq!(found.matches[0].hits.len(), 2);
+        // All are counted, whatever is shown.
+        let counts = BTreeMap::from([("code", 5), ("document", 4)]);
+        assert_eq!(found.counts, counts);
+
+        let (names, found) = search("apple", Some("document"), 2);
+        assert_eq!((names, found.grouped), (words("5.pdf 6.pdf"), false));
+        assert_eq!(found.counts, counts);
+        assert_eq!(search("apple type:code", None, FILES).0.len(), 5);
+
+        let (names, found) = search("green apple", None, FILES);
+        assert!(found.any_word && names.len() == 6);
+        assert!(search("pear", None, FILES).0.is_empty());
+    }
+
+    #[test]
     fn test_search_files() {
         let (_dir, db) = database();
         let titles = |db: &DatabaseService, input: &str| -> Vec<String> {
-            search_files(db, &Input::parse(input), None)
+            search_files(db, &Input::parse(input), None, FILES)
                 .unwrap()
                 .matches
                 .into_iter()
@@ -544,10 +644,10 @@ mod tests {
         assert_eq!(titles(&db, "type:daily,jira"), ["Big day", "ENG-1 Big outage"]);
         assert_eq!(titles(&db.clone().with_sources(&words("jira")), ""), ["ENG-1 Big outage"]);
 
-        let found = search_files(&db, &Input::parse("alex_k"), None).unwrap();
+        let found = search_files(&db, &Input::parse("alex_k"), None, FILES).unwrap();
         assert_eq!(found.matches[0].hits[0].text, "people:alex_k");
 
-        let found = search_files(&db, &Input::parse("outage"), None).unwrap();
+        let found = search_files(&db, &Input::parse("outage"), None, FILES).unwrap();
         assert_eq!(found.matches[0].start.as_deref(), Some("# ENG-1 Big outage\n"));
     }
 }

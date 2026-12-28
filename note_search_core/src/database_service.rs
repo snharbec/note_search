@@ -198,20 +198,20 @@ impl DatabaseService {
         limit: usize,
     ) -> Result<Vec<(SegmentResult, f32)>> {
         const CANDIDATES: usize = 50;
+        if is_short(phrase) {
+            let (mut keyword, _) = self.search_words(phrase, tags, links)?;
+            keyword.truncate(limit);
+            return Ok(fuse_rankings(&[keyword]));
+        }
         let keyword_criteria = SearchCriteria {
             database_path: self.database_path.clone(),
             text: Some(phrase.to_string()),
-            text_match_any: !is_short(phrase),
+            text_match_any: true,
             tags: tags.to_vec(),
             links: links.to_vec(),
             ..Default::default()
         };
-        let (mut keyword, _) =
-            with_relaxed_fallback(&keyword_criteria, |c| self.search_segments(c))?;
-        if is_short(phrase) {
-            keyword.truncate(limit);
-            return Ok(fuse_rankings(&[keyword]));
-        }
+        let mut keyword = self.search_segments(&keyword_criteria)?;
         keyword.truncate(CANDIDATES);
 
         let mut semantic = Vec::new();
@@ -233,6 +233,24 @@ impl DatabaseService {
         let mut fused = fuse_rankings(&[keyword, semantic]);
         fused.truncate(limit);
         Ok(fused)
+    }
+
+    /// Every segment with all words of `phrase`, best first, or, if there are
+    /// none, with any of them (then the second value is `true`).
+    pub fn search_words(
+        &self,
+        phrase: &str,
+        tags: &[String],
+        links: &[String],
+    ) -> Result<(Vec<SegmentResult>, bool)> {
+        let criteria = SearchCriteria {
+            database_path: self.database_path.clone(),
+            text: Some(phrase.to_string()),
+            tags: tags.to_vec(),
+            links: links.to_vec(),
+            ..Default::default()
+        };
+        with_relaxed_fallback(&criteria, |c| self.search_segments(c))
     }
 
     pub fn search_todos(&self, criteria: &SearchCriteria) -> Result<Vec<TodoResult>> {
@@ -562,7 +580,7 @@ fn copy_similarity(from: &[SegmentResult], to: &mut [SegmentResult]) {
 }
 
 /// Whether `phrase` has at most three words, not counting punctuation.
-fn is_short(phrase: &str) -> bool {
+pub fn is_short(phrase: &str) -> bool {
     phrase
         .split_whitespace()
         .filter(|w| w.contains(char::is_alphanumeric))

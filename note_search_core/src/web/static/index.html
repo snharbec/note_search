@@ -246,6 +246,30 @@
         font-size: 18px;
         font-weight: 600;
       }
+      .group-head {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 7px 16px;
+        background: var(--ns-accent);
+        border-bottom: 1px solid var(--ns-border);
+        font-size: 13px;
+      }
+      .group-head .count {
+        color: var(--ns-text-muted);
+      }
+      .group-head .match-more {
+        margin: 0 0 0 auto;
+      }
+      .show-more {
+        width: auto;
+        margin: 12px 16px;
+        padding: 6px 14px;
+        border: 1px solid var(--ns-border);
+        background: var(--ns-surface);
+        font-size: 13px;
+        color: var(--ns-link);
+      }
       .results-pane:focus-visible {
         outline: 2px solid var(--ns-link);
         outline-offset: -2px;
@@ -1032,6 +1056,7 @@
               aria-label="Search"
               spellcheck="false"
               autocomplete="off"
+              autofocus
             />
             <div id="autocomplete-list" class="autocomplete-list"></div>
           </div>
@@ -1427,7 +1452,6 @@
       // or re-opening the already-open global graph) replace instead of
       // pushing, so Back doesn't have to click through every keystroke.
       let currentHistoryKey; // undefined until the first navigateTo() call
-      let isReplayingHistory = false;
 
       function historyStateKey(state) {
         if (state.view === "note") return "note:" + state.filename;
@@ -1435,17 +1459,43 @@
         return state.view;
       }
 
-      function navigateTo(state) {
-        const key = historyStateKey(state);
-        if (isReplayingHistory) {
-          currentHistoryKey = key;
-          return;
+      // Searches and files have an address, to reload or bookmark them.
+      function stateURL(state) {
+        const params = new URLSearchParams();
+        if (state.view === "note") {
+          params.set("note", state.filename);
+          if (state.line) params.set("line", state.line);
+        } else if (state.view === "search") {
+          params.set("q", state.q);
+          params.set("mode", state.mode);
+          if (state.category) params.set("category", state.category);
         }
+        return params.size ? `?${params}` : location.pathname;
+      }
+
+      function stateFromURL() {
+        const params = new URLSearchParams(location.search);
+        if (params.get("note"))
+          return { view: "note", filename: params.get("note"), line: params.get("line") };
+        if (!params.has("q")) return null;
+        const name = params.get("category");
+        return {
+          view: "search",
+          q: params.get("q"),
+          mode: params.get("mode") || "content",
+          category: CATEGORIES.some(([n]) => n === name) ? name : "",
+        };
+      }
+
+      function navigateTo(state) {
+        const name = state.view === "search" ? state.q : (state.filename || "").split("/").pop();
+        document.title = name ? `${name} – Note Search` : "Note Search";
+        const key = historyStateKey(state);
         const method =
           currentHistoryKey === undefined || currentHistoryKey === key
             ? "replaceState"
             : "pushState";
-        history[method](state, "");
+        history[method](state, "", stateURL(state));
         currentHistoryKey = key;
       }
 
@@ -1481,9 +1531,9 @@
       }
 
       window.addEventListener("popstate", (e) => {
-        isReplayingHistory = true;
+        // The view loads later; it then belongs to this entry, not a new one.
+        currentHistoryKey = e.state ? historyStateKey(e.state) : undefined;
         applyHistoryState(e.state);
-        isReplayingHistory = false;
       });
 
       // ---------- Search ----------
@@ -1493,7 +1543,7 @@
         // Without input, the files are listed, newest first.
         if (!q && searchMode !== "files") {
           searchNumber++; // drop a search that is still running
-          categoryCounts = { search: null, counts: {} };
+          categoryCounts = {};
           renderCategories();
           setStatus("", false);
           renderWelcome();
@@ -1509,7 +1559,7 @@
       const SEARCH_MODES = {
         content: {
           placeholder: "Search in all text…",
-          hint: "Any words count, the best match comes first. Limit with #tag, @note, in:source or type:document",
+          hint: "Up to three words are searched as typed, longer phrases also by meaning. Limit with #tag, @note, in:source or type:document",
         },
         files: {
           placeholder: "Find a file…",
@@ -1539,31 +1589,28 @@
         ["image", "Images", "🖼"],
         ["code", "Code", "💻"],
       ];
+      function categoryOf(type) {
+        return CATEGORIES.some(([name]) => name && name === type) ? type : "note";
+      }
       function categoryIcon(type) {
-        return (CATEGORIES.find(([name]) => name && name === type) || CATEGORIES[1])[2];
+        return CATEGORIES.find(([name]) => name === categoryOf(type))[2];
       }
       let category = "";
-      // Files per category for one search. A content search ranks the best
-      // matches only, so there a number is known once its category was shown.
-      let categoryCounts = { search: null, counts: {} };
+      // Files per category for the current search; empty if they aren't known.
+      let categoryCounts = {};
 
       function renderCategories() {
         const bar = clear($("#categories"));
         bar.style.display = searchMode === "query" ? "none" : "";
-        const { counts } = categoryCounts;
         for (const [name, label, icon] of CATEGORIES) {
-          const count = counts[name];
+          const count = categoryCounts[name];
           bar.appendChild(
             el(
               "button",
               {
                 class: name === category ? "active" : "",
                 "aria-pressed": String(name === category),
-                onclick: () => {
-                  category = name;
-                  renderCategories();
-                  runSearch();
-                },
+                onclick: () => showCategory(name),
               },
               el("span", { "aria-hidden": "true", text: icon }),
               label,
@@ -1573,15 +1620,11 @@
         }
       }
 
-      function updateCategoryCounts(search, counts) {
-        if (categoryCounts.search !== search) categoryCounts = { search, counts: {} };
-        const known = categoryCounts.counts;
-        const all = Object.values(counts).reduce((a, b) => a + b, 0);
-        if (searchMode === "files") {
-          for (const [name] of CATEGORIES) known[name] = counts[name] || 0;
-          known[""] = all;
-        } else {
-          known[category] = all;
+      function updateCategoryCounts(res) {
+        categoryCounts = {};
+        if (!res.best_only) {
+          for (const [name] of CATEGORIES) categoryCounts[name] = res.counts[name] || 0;
+          categoryCounts[""] = Object.values(res.counts).reduce((a, b) => a + b, 0);
         }
         renderCategories();
       }
@@ -1593,7 +1636,11 @@
       // search", in which case the graph view shows the whole vault.
       let lastSearchFilenames = null;
 
-      async function executeSearchNow(q) {
+      // Files shown at first, and how many "Show more" adds.
+      const PAGE_FILES = 50;
+
+      // `kept` is the list's position if this only shows more of it.
+      async function executeSearchNow(q, limit = PAGE_FILES, kept) {
         const number = ++searchNumber;
         const mode = searchMode;
         setStatus("Searching…", true);
@@ -1602,9 +1649,9 @@
           const params = new URLSearchParams({ q });
           const sources = selectedSources();
           if (sources) params.set("sources", sources.join(","));
-          const search = `${mode} ${params}`;
           if (mode !== "query") {
             params.set("mode", mode);
+            params.set("limit", limit);
             if (category) params.set("category", category);
           }
           const response = await fetch(
@@ -1617,8 +1664,8 @@
           lastSearchFilenames = new Set(found.map((n) => n.filename));
           if (mode === "query") renderResults(content, res);
           else {
-            updateCategoryCounts(search, res.counts);
-            renderMatches(content, res.matches, q);
+            updateCategoryCounts(res);
+            renderMatches(content, res, q, kept);
           }
           navigateTo({ view: "search", q, mode, category });
         } catch (e) {
@@ -1650,7 +1697,14 @@
 
       let selectMatch = null; // moves the selection of the shown list
 
-      function renderMatches(content, matches, q) {
+      function showCategory(name) {
+        category = name;
+        renderCategories();
+        runSearch();
+      }
+
+      function renderMatches(content, res, q, kept) {
+        const { matches } = res;
         exitGraphMode(content);
         clear(content);
         if (!matches.length) {
@@ -1667,18 +1721,22 @@
         }
         content.classList.add("results-mode");
         const pattern = wordPattern(q);
-        const total = categoryCounts.counts[category];
-        const title = q
-          ? `${total.toLocaleString()} ${total === 1 ? "file" : "files"} found` +
-            (searchMode === "content" ? ", best match first" : "")
-          : "Recently changed";
+        const files = (n) => `${n.toLocaleString()} ${n === 1 ? "file" : "files"}`;
+        const total = res.best_only ? matches.length : categoryCounts[category];
+        const title = res.best_only
+          ? `The best matches, in ${files(total)}`
+          : res.any_word
+            ? `No text has all the words together, ${files(total)} with any of them`
+            : q
+              ? `${files(total)} found`
+              : "Recently changed";
 
         const list = el(
           "div",
           { class: "results-pane", tabindex: "0", "aria-label": "Results" },
           el("div", {
             class: "found-title",
-            text: total > matches.length ? `${title}, the newest ${matches.length} are shown` : title,
+            text: title,
           }),
           el(
             "div",
@@ -1707,8 +1765,24 @@
           rows[index].classList.add("selected");
           rows[index].scrollIntoView({ block: "nearest" });
         };
-        const rows = matches.map((m, i) => matchRow(m, pattern, (hit) => select(i, hit)));
-        list.append(...rows);
+        const rows = matches.map((m, i) =>
+          matchRow(m, pattern, res.grouped ? 1 : SHOWN_HITS, (hit) => select(i, hit)),
+        );
+        matches.forEach((m, i) => {
+          const group = categoryOf(m.type);
+          if (res.grouped && (i === 0 || group !== categoryOf(matches[i - 1].type)))
+            list.appendChild(groupHead(group, matches));
+          list.appendChild(rows[i]);
+        });
+        if (!res.grouped && total > matches.length)
+          list.appendChild(
+            el("button", {
+              class: "show-more",
+              text: `Show more (${matches.length.toLocaleString()} of ${total.toLocaleString()} shown)`,
+              onclick: () =>
+                executeSearchNow(q, matches.length + PAGE_FILES, { selected, top: list.scrollTop }),
+            }),
+          );
         list.addEventListener("keydown", (e) => {
           if (e.target !== list) return;
           if (e.key === "ArrowDown") select(selected + 1);
@@ -1719,11 +1793,32 @@
         });
         selectMatch = (delta) => select(selected + delta);
         content.appendChild(split);
-        select(0);
-        list.scrollTop = 0;
+        select(kept ? kept.selected : 0);
+        list.scrollTop = kept ? kept.top : 0;
       }
 
-      function matchRow(m, pattern, select) {
+      // The heading above the best files of a category.
+      function groupHead(name, matches) {
+        const [, label, icon] = CATEGORIES.find(([n]) => n === name);
+        const count = categoryCounts[name];
+        const shown = matches.filter((m) => categoryOf(m.type) === name).length;
+        return el(
+          "div",
+          { class: "group-head" },
+          el("span", { "aria-hidden": "true", text: icon }),
+          el("strong", { text: label }),
+          el("span", { class: "count", text: count.toLocaleString() }),
+          count > shown
+            ? el("button", {
+                class: "match-more",
+                text: `Show all ${count.toLocaleString()}`,
+                onclick: () => showCategory(name),
+              })
+            : null,
+        );
+      }
+
+      function matchRow(m, pattern, shownHits, select) {
         const text = el(
           "div",
           null,
@@ -1747,8 +1842,8 @@
             highlight(h.text, pattern),
           ),
         );
-        text.append(...hits.slice(0, SHOWN_HITS));
-        const rest = hits.slice(SHOWN_HITS);
+        text.append(...hits.slice(0, shownHits));
+        const rest = hits.slice(shownHits);
         if (rest.length) {
           const more = el("button", {
             class: "match-more",
@@ -2944,12 +3039,14 @@
       });
 
       setSearchMode(localStorage.getItem("ns-search-mode"));
-      renderWelcome();
+      const start = stateFromURL();
+      if (!start) renderWelcome();
       loadAutocompleteData();
       loadSources()
         .catch((e) => console.error("loadSources failed:", e))
         .then(() => {
-          if (searchMode === "files") runSearch();
+          if (start) applyHistoryState(start);
+          else if (searchMode === "files") runSearch();
         });
     </script>
   </body>
