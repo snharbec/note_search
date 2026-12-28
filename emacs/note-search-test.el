@@ -760,7 +760,11 @@
         (insert "#project/tSE")
         (funcall (plist-get (nthcdr 3 (note-search-tag-capf)) :exit-function) "project/tSE" 'finished)
         (should (equal (buffer-string) "#Project/TSE")))
-      (should-not used)
+      ;; Tags are those of the active sources, also after these change.
+      (should (equal used '("notes")))
+      (let ((note-search-sources '("jira")))
+        (all-completions "a" #'note-search--active-tags-table)
+        (should (equal used '("jira"))))
       (should (equal note-search-sources '("notes")))
       (with-temp-buffer
         (insert "```c\n#au\n```\n")

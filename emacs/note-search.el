@@ -2530,7 +2530,7 @@ Source code files are left out: nobody links to them by name.")
   "Hash table from the names in `note-search--names-cache' to their sources.")
 
 (defvar note-search--tags-cache nil
-  "Tags of all sources, for # completion in notes.")
+  "(SOURCES . TAGS), the tags of the active sources for # completion in notes.")
 
 (defvar note-search--names-process nil)
 (defvar note-search--names-timer nil)
@@ -2662,12 +2662,16 @@ Completion while typing offers only what starts with the typed text."
                     (delete-region start (point))
                     (insert "[[" (note-search--alias-name name) "]]")))))))))
 
-(defun note-search--all-tags-table (string pred action)
-  "Completion table of the tags of all sources."
-  (unless note-search--tags-cache
-    (let (note-search-sources)
-      (setq note-search--tags-cache (note-search-tags))))
-  (complete-with-action action (note-search--as-typed string note-search--tags-cache)
+(defun note-search--active-tags ()
+  "Tags of the active sources."
+  (unless (and note-search--tags-cache
+               (equal (car note-search--tags-cache) note-search-sources))
+    (setq note-search--tags-cache (cons note-search-sources (note-search-tags))))
+  (cdr note-search--tags-cache))
+
+(defun note-search--active-tags-table (string pred action)
+  "Completion table of the tags of the active sources."
+  (complete-with-action action (note-search--as-typed string (note-search--active-tags))
                         string pred))
 
 (defun note-search-tag-capf ()
@@ -2679,15 +2683,16 @@ Completion while typing offers only what starts with the typed text."
                (or (null prev) (memq prev '(?\s ?\t ?\n ?\( ?\" ?\' ?,)))
                (not (and (derived-mode-p 'markdown-mode)
                          (markdown-code-block-at-point-p))))
-      (list beg end #'note-search--all-tags-table
+      (list beg end #'note-search--active-tags-table
             :exclusive 'no
             :company-prefix-length t
             :annotation-function (lambda (_) " tag")
             :exit-function
             (lambda (tag _status)
               ;; The tag as it is written elsewhere.
-              (when-let* (((not (member tag note-search--tags-cache)))
-                          (known (car (member-ignore-case tag note-search--tags-cache))))
+              (when-let* ((tags (note-search--active-tags))
+                          ((not (member tag tags)))
+                          (known (car (member-ignore-case tag tags))))
                 (delete-region (- (point) (length tag)) (point))
                 (insert known)))))))
 
