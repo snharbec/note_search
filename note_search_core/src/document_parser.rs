@@ -383,7 +383,7 @@ fn lopdf_pages(path: &Path) -> Result<Vec<String>, Box<dyn Error>> {
 }
 
 /// `name` on `PATH` or where Homebrew puts it: launchd's `PATH` lacks that.
-fn find_program(name: &str) -> Option<PathBuf> {
+pub(crate) fn find_program(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path)
         .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from))

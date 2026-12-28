@@ -46,11 +46,94 @@ fn category_sql(name: &str) -> String {
     }
 }
 
+/// When a file was changed. JIRA issues have the time of their import as
+/// `updated`, but the real one in the frontmatter.
+macro_rules! changed_sql {
+    () => {
+        "COALESCE(CAST(strftime('%s', substr(json_extract(m.header_fields, '$.jira_updated'), 1, 19)) AS INTEGER), m.updated)"
+    };
+}
+
+/// The attributes that can be ticked as filters, besides tags.
+const FACET_ATTRIBUTES: [&str; 2] = ["type", "people"];
+const FACETS_PER_GROUP: usize = 6;
+
+/// SQL on `markdown_data m` for files changed in the last `days` that have
+/// all `keys` (see `Facet::key`, separated by spaces).
+pub fn restriction(days: Option<u32>, keys: &str) -> Option<String> {
+    let mut conditions: Vec<String> = days
+        .map(|days| format!(
+            "{} >= CAST(strftime('%s', 'now') AS INTEGER) - {days} * 86400",
+            changed_sql!()
+        ))
+        .into_iter()
+        .collect();
+    for key in keys.split_whitespace() {
+        let (json, path, value) = match (key.strip_prefix('#'), key.split_once(':')) {
+            (Some(tag), _) => ("m.tags", "$".to_string(), tag),
+            (None, Some((name, value))) if FACET_ATTRIBUTES.contains(&name) => {
+                ("m.header_fields", format!("$.{name}"), value)
+            }
+            _ => continue,
+        };
+        conditions.push(format!(
+            "EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid({json}) THEN {json} ELSE '{{}}' END, '{path}') j
+              WHERE LOWER(REPLACE(REPLACE(REPLACE(j.value, '[[', ''), ']]', ''), ' ', '_')) = '{}')",
+            value.replace('\'', "''")
+        ));
+    }
+    (!conditions.is_empty()).then(|| conditions.join(" AND "))
+}
+
+/// Counts what the files can be filtered by.
+#[derive(Default)]
+struct Facets(HashMap<(&'static str, String), (String, usize)>);
+
+impl Facets {
+    fn add(&mut self, tags: &Value, fields: &Value) {
+        let mut seen: Vec<(&str, String)> = Vec::new();
+        let attributes = FACET_ATTRIBUTES.map(|name| (name, format!("{name}:"), &fields[name]));
+        for (group, prefix, value) in attributes.into_iter().chain([("tag", "#".to_string(), tags)]) {
+            for value in texts(value) {
+                let label = value.replace("[[", "").replace("]]", "");
+                let name = crate::markdown_parser::compose_umlauts(&label)
+                    .to_lowercase()
+                    .replace(' ', "_");
+                let id = (group, format!("{prefix}{name}"));
+                if name.is_empty() || name.contains(char::is_whitespace) || seen.contains(&id) {
+                    continue;
+                }
+                self.0.entry(id.clone()).or_insert((label, 0)).1 += 1;
+                seen.push(id);
+            }
+        }
+    }
+
+    fn most_frequent(self) -> Vec<Facet> {
+        let mut all: Vec<Facet> = self
+            .0
+            .into_iter()
+            .map(|((group, key), (label, count))| Facet { group, key, label, count })
+            .collect();
+        all.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.key.cmp(&b.key)));
+        let mut shown: HashMap<&str, usize> = HashMap::new();
+        all.retain(|facet| {
+            let number = shown.entry(facet.group).or_default();
+            *number += 1;
+            *number <= FACETS_PER_GROUP
+        });
+        all
+    }
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct Found {
     pub matches: Vec<Match>,
     /// Matching files per category, also those not in `matches`.
     pub counts: BTreeMap<&'static str, usize>,
+    /// Most frequent types, people and tags of the matching files (of the
+    /// category, if there is one), to filter by.
+    pub facets: Vec<Facet>,
     /// Whether `matches` has the best files of each category, one after the other.
     pub grouped: bool,
     /// Whether no section has all the words, so that these have any of them.
@@ -58,6 +141,15 @@ pub struct Found {
     /// Whether the search ranks sections and stops after the best ones. There
     /// is no number of matching files then, and `counts` is empty.
     pub best_only: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Facet {
+    pub group: &'static str,
+    /// What `restriction` takes: `type:x`, `people:x` or `#x`.
+    pub key: String,
+    pub label: String,
+    pub count: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -142,12 +234,13 @@ impl Input {
 /// Files with sections that match the words, best first. Filters without words
 /// list the matching files, newest first. `only` is the category to search.
 /// Without one, a short search shows the best files of each category, so that
-/// one with many matches doesn't hide the others.
+/// one with many matches doesn't hide the others. `newest` sorts by time.
 pub fn search_content(
     db: &DatabaseService,
     input: &Input,
     only: Option<&str>,
     limit: usize,
+    newest: bool,
 ) -> rusqlite::Result<Found> {
     if input.is_empty() {
         return Ok(Found::default());
@@ -159,27 +252,32 @@ pub fn search_content(
     let conn = db.connect()?;
     let phrase = input.words.join(" ");
     let mut result = Found::default();
+    let mut facets = Facets::default();
     let mut files;
     if is_short(&phrase) {
         let (sections, any_word) = db.search_words(&phrase, &input.tags, &input.links)?;
         result.any_word = any_word;
         files = by_file(sections);
-        let mut stmt = conn.prepare(
-            "SELECT json_extract(header_fields, '$.type') FROM markdown_data WHERE filename = ?1",
-        )?;
-        let mut categories = Vec::new();
-        for (filename, _) in &files {
-            // Not a text if a note has several types.
-            let kind: Option<String> =
-                stmt.query_row([filename], |row| Ok(row.get(0).unwrap_or_default()))?;
-            let category = category(kind.as_deref());
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM markdown_data m WHERE filename = ?1"
+        ))?;
+        let mut known = Vec::new();
+        for file in files {
+            let row = stmt.query_row([&file.0], FileRow::read)?;
+            let category = category(row.kind().as_deref());
             *result.counts.entry(category).or_default() += 1;
-            categories.push(category);
+            if only.is_none_or(|only| only == category) {
+                facets.add(&row.tags, &row.fields);
+            }
+            known.push((file, category, row.updated));
+        }
+        if newest {
+            known.sort_by_key(|(_, _, updated)| std::cmp::Reverse(*updated));
         }
         result.grouped = only.is_none() && result.counts.len() > 1;
         if result.grouped {
             let mut groups: Vec<(&str, Vec<_>)> = Vec::new();
-            for (file, category) in files.into_iter().zip(categories) {
+            for (file, category, _) in known {
                 match groups.iter_mut().find(|(name, _)| *name == category) {
                     Some((_, group)) if group.len() == GROUP_FILES => {}
                     Some((_, group)) => group.push(file),
@@ -190,17 +288,18 @@ pub fn search_content(
             groups.sort_by_key(|(name, _)| *name == "code");
             files = groups.into_iter().flat_map(|(_, group)| group).collect();
         } else {
-            let mut categories = categories.into_iter();
-            files.retain(|_| {
-                let category = categories.next();
-                only.is_none() || category == only
-            });
-            files.truncate(limit);
+            files = known
+                .into_iter()
+                .filter(|(_, category, _)| only.is_none_or(|only| only == *category))
+                .map(|(file, _, _)| file)
+                .take(limit)
+                .collect();
         }
     } else {
         result.best_only = true;
+        let conditions: Vec<String> = db.condition.clone().into_iter().chain(only.map(category_sql)).collect();
         let sections = db
-            .with_condition(only.map(category_sql))
+            .with_condition((!conditions.is_empty()).then(|| conditions.join(" AND ")))
             .search_hybrid(&phrase, &input.tags, &input.links, MAX_SECTIONS)?;
         files = by_file(sections.into_iter().map(|(section, _)| section).collect());
     }
@@ -208,7 +307,7 @@ pub fn search_content(
     for (filename, sections) in files {
         let Some(row) = conn
             .query_row(
-                &format!("SELECT {COLUMNS} FROM markdown_data WHERE filename = ?1"),
+                &format!("SELECT {COLUMNS} FROM markdown_data m WHERE filename = ?1"),
                 [&filename],
                 FileRow::read,
             )
@@ -216,12 +315,19 @@ pub fn search_content(
         else {
             continue;
         };
+        if result.best_only {
+            facets.add(&row.tags, &row.fields);
+        }
         let title = row.display_title(&conn)?;
         let mut found = row.into_match(title, &conn)?;
         let hit = if found.kind.as_deref() == Some("code") { code_hit } else { hit };
         found.hits = sections.iter().map(|s| hit(s, &input.words)).collect();
         result.matches.push(found);
     }
+    if result.best_only && newest {
+        result.matches.sort_by_key(|m| std::cmp::Reverse(m.updated));
+    }
+    result.facets = facets.most_frequent();
     Ok(result)
 }
 
@@ -237,6 +343,13 @@ fn by_file(sections: Vec<SegmentResult>) -> Vec<(String, Vec<SegmentResult>)> {
         files[index].1.push(section);
     }
     files
+}
+
+/// The files of a category changed last.
+pub fn newest(db: &DatabaseService, category: &str) -> rusqlite::Result<Vec<Match>> {
+    const SHOWN: usize = 8;
+    let db = db.clone().with_condition(Some(category_sql(category)));
+    Ok(search_files(&db, &Input::default(), None, SHOWN)?.matches)
 }
 
 /// Files where every word is part of the path, the title, a tag, a link or
@@ -264,10 +377,12 @@ pub fn search_files(
 
     let conn = db.connect()?;
     let mut stmt = conn.prepare(&format!(
-        "SELECT {COLUMNS} FROM markdown_data WHERE {} ORDER BY updated DESC, filename",
-        filter_sql("filename", &db.sources)
+        "SELECT {COLUMNS} FROM markdown_data m WHERE {} AND {} ORDER BY 4 DESC, filename",
+        filter_sql("filename", &db.sources),
+        db.condition.as_deref().unwrap_or("1 = 1")
     ))?;
     let mut result = Found::default();
+    let mut facets = Facets::default();
     for row in stmt.query_map([], FileRow::read)? {
         let row = row?;
         let keys = row.keys();
@@ -282,7 +397,11 @@ pub fn search_files(
         }
         let category = category(row.kind().as_deref());
         *result.counts.entry(category).or_default() += 1;
-        if only.is_some_and(|only| only != category) || result.matches.len() >= limit {
+        if only.is_some_and(|only| only != category) {
+            continue;
+        }
+        facets.add(&row.tags, &row.fields);
+        if result.matches.len() >= limit {
             continue;
         }
         // What matched, where the name doesn't show it.
@@ -306,10 +425,12 @@ pub fn search_files(
         }
         result.matches.push(found);
     }
+    result.facets = facets.most_frequent();
     Ok(result)
 }
 
-const COLUMNS: &str = "filename, title, source, updated, tags, links, header_fields";
+/// The columns of `FileRow`, of `markdown_data m`.
+const COLUMNS: &str = concat!("filename, title, source, ", changed_sql!(), ", tags, links, header_fields");
 
 struct FileRow {
     filename: String,
@@ -669,7 +790,7 @@ mod tests {
             }
         }
         let search = |input: &str, only, limit| {
-            let found = search_content(&db, &Input::parse(input), only, limit).unwrap();
+            let found = search_content(&db, &Input::parse(input), only, limit, false).unwrap();
             let names: Vec<_> = found.matches.iter().map(|m| m.filename.clone()).collect();
             (names, found)
         };
@@ -689,6 +810,50 @@ mod tests {
         let (names, found) = search("green apple", None, FILES);
         assert!(found.any_word && names.len() == 6);
         assert!(search("pear", None, FILES).0.is_empty());
+    }
+
+    #[test]
+    fn test_facets_match_the_restricted_search() {
+        let (_dir, db) = database();
+        let conn = db.connect().unwrap();
+        for (name, tags, fields, updated) in [
+            ("a.md", r#"["red"]"#, r#"{"type":"meeting","people":["Jörg Ö","Al"]}"#, 100),
+            ("b.md", r#"["red","blue"]"#, r#"{"type":"meeting","people":"[[Jörg Ö]]"}"#, 300),
+            ("c.md", "null", r#"{"type":"jira","jira_updated":"1970-01-01T00:03:20.000+0000"}"#, 900),
+        ] {
+            conn.execute(
+                "INSERT INTO markdown_data (filename, title, source, tags, header_fields, updated, links, todo_count, link_count)
+                 VALUES (?1, ?1, 'notes', ?2, ?3, ?4, '[]', 0, 0)",
+                rusqlite::params![name, tags, fields, updated],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO segments (filename, start_line, end_line, text, breadcrumb) VALUES (?1, 1, 1, 'apple', '')",
+                [name],
+            )
+            .unwrap();
+        }
+        let search = |keys: &str, newest| {
+            let db = db.clone().with_condition(restriction(None, keys));
+            search_content(&db, &Input::parse("apple"), None, FILES, newest).unwrap()
+        };
+        let all = search("", false);
+        let find = |key: &str| all.facets.iter().find(|f| f.key == key).unwrap();
+        assert_eq!((find("people:jörg_ö").label.as_str(), find("people:jörg_ö").count), ("Jörg Ö", 2));
+        assert_eq!((find("#red").count, find("type:jira").count), (2, 1));
+        for facet in &all.facets {
+            assert_eq!(search(&facet.key, false).matches.len(), facet.count, "{}", facet.key);
+        }
+        assert_eq!(search("#red people:al", false).matches.len(), 1);
+        assert!(search("#o'x", false).matches.is_empty());
+        let names: Vec<_> = search("", true).matches.into_iter().map(|m| m.filename).collect();
+        assert_eq!(names, ["b.md", "c.md", "a.md"]); // the JIRA time is 200
+
+        let recent = |days| {
+            let db = db.clone().with_condition(restriction(Some(days), ""));
+            search_files(&db, &Input::default(), None, FILES).unwrap().matches.len()
+        };
+        assert_eq!((recent(1), recent(40000)), (0, 6));
     }
 
     #[test]

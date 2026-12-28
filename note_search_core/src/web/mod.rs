@@ -37,6 +37,12 @@ struct SearchParams {
 struct FindParams {
     /// How many files to return.
     limit: Option<usize>,
+    /// Only files changed in the last days.
+    days: Option<u32>,
+    /// Only files with these (see `find::restriction`).
+    filter: Option<String>,
+    /// `newest` instead of the best match first.
+    sort: Option<String>,
     q: String,
     /// `content` (default) or `files`.
     mode: Option<String>,
@@ -128,8 +134,10 @@ pub async fn start_server(
         .route("/", get(index_handler))
         .route("/api/search", get(search_handler))
         .route("/api/find", get(find_handler))
+        .route("/api/start", get(start_handler))
         .route("/api/preview", get(preview::handler))
         .route("/api/reveal", axum::routing::post(reveal::handler))
+        .route("/api/edit", axum::routing::post(reveal::edit_handler))
         .route("/api/tags", get(tags_handler))
         .route("/api/links", get(links_handler))
         .route("/api/attributes", get(attributes_handler))
@@ -209,15 +217,56 @@ async fn find_handler(
         let Some(db) = limit_sources(&db_service, typed.as_deref().or(params.sources.as_deref())) else {
             return Ok(Json(find::Found::default()));
         };
+        let db = db.with_condition(find::restriction(params.days, params.filter.as_deref().unwrap_or("")));
+        let newest = params.sort.as_deref() == Some("newest");
         let category = params.category.as_deref();
         let limit = params.limit.unwrap_or(find::FILES);
         let found = match params.mode.as_deref() {
             Some("files") => find::search_files(&db, &input, category, limit),
-            _ => find::search_content(&db, &input, category, limit),
+            _ => find::search_content(&db, &input, category, limit, newest),
         };
         found
             .map(Json)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {e}")))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct StartParams {
+    sources: Option<String>,
+}
+
+/// What the page shows before a search.
+#[derive(Default, Serialize)]
+struct StartResponse {
+    notes: Vec<find::Match>,
+    documents: Vec<find::Match>,
+    /// All open ones: those with a due date first, then the newest.
+    todos: Vec<TodoResult>,
+}
+
+async fn start_handler(
+    State(db_service): State<Arc<DatabaseService>>,
+    Query(params): Query<StartParams>,
+) -> Result<Json<StartResponse>, (StatusCode, String)> {
+    blocking(move || {
+        let Some(db) = limit_sources(&db_service, params.sources.as_deref()) else {
+            return Ok(Json(StartResponse::default()));
+        };
+        let error = |e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {e}"));
+        let mut todos = db
+            .search_todos(&SearchCriteria { open: Some(true), ..Default::default() })
+            .map_err(error)?;
+        todos.sort_by_key(|t| {
+            let due = t.due_date.clone().filter(|due| !due.is_empty());
+            (due.is_none(), due, std::cmp::Reverse(t.updated))
+        });
+        Ok(Json(StartResponse {
+            notes: find::newest(&db, "note").map_err(error)?,
+            documents: find::newest(&db, "document").map_err(error)?,
+            todos,
+        }))
     })
     .await
 }

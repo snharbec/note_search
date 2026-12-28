@@ -2,6 +2,7 @@
 
 use crate::commands::import::{do_import_with_tracking, retry_missing_embeddings};
 use crate::commands::sources::note_counts;
+use crate::document_parser::find_program;
 use crate::sources::{self, Source, SourceEntry};
 use axum::{
     extract::{ConnectInfo, State},
@@ -41,6 +42,8 @@ pub struct SourcesResponse {
     sources: Vec<SourceInfo>,
     /// Whether this client may change them.
     can_edit: bool,
+    /// Whether this client may open files in Emacs, and it is installed.
+    emacs: bool,
 }
 
 type Error = (StatusCode, String);
@@ -121,6 +124,7 @@ pub async fn list_handler(
                 .list()
                 .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?,
             can_edit: is_local(client, &headers),
+            emacs: is_local(client, &headers) && find_program("emacsclient").is_some(),
         }))
     })
     .await

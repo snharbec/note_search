@@ -177,6 +177,85 @@
       .refine-group [type="checkbox"] {
         border-radius: 2px;
       }
+      .sidebar select,
+      .found-title select {
+        width: 100%;
+        height: auto;
+        margin: 0;
+        padding: 3px 26px 3px 8px;
+        border: 1px solid var(--ns-panel-border);
+        background-color: var(--ns-surface);
+        background-position: right 6px center;
+        font-size: 13px;
+        color: var(--ns-text);
+      }
+      .found-title select {
+        width: auto;
+        margin-left: auto;
+        border-color: var(--ns-border);
+        font-weight: 400;
+      }
+      .refine-group .facet-name {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .start {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+        gap: 28px 36px;
+        padding: 24px 28px;
+      }
+      .start h2 {
+        margin: 0 0 6px;
+        padding-bottom: 6px;
+        border-bottom: 1px solid var(--ns-border);
+        font-size: 15px;
+        color: var(--ns-text);
+      }
+      .start-hint {
+        grid-column: 1 / -1;
+        margin: 0;
+        font-size: 13px;
+        color: var(--ns-text-muted);
+      }
+      .start-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0 10px;
+        width: 100%;
+        margin: 0;
+        padding: 6px;
+        border: 0;
+        border-radius: var(--ns-radius);
+        background: none;
+        font-size: 13px;
+        text-align: left;
+        color: var(--ns-text);
+      }
+      .start-row:hover {
+        background: var(--ns-accent);
+      }
+      .start-row > :first-child {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        overflow-wrap: anywhere;
+      }
+      .start-row span {
+        font-size: 12px;
+        color: var(--ns-text-muted);
+      }
+      .start-row .overdue {
+        color: var(--ns-primary);
+        font-weight: 600;
+      }
+      .start-row .match-file {
+        grid-column: 1 / -1;
+        color: var(--ns-link);
+      }
       .refine-count {
         margin-left: auto;
         font-size: 11px;
@@ -242,6 +321,9 @@
         scroll-padding-top: 34px;
       }
       .found-title {
+        display: flex;
+        align-items: center;
+        gap: 12px;
         padding: 10px 16px;
         font-size: 18px;
         font-weight: 600;
@@ -1164,6 +1246,19 @@
           <div id="refine-sources"></div>
           <button id="preferences-link" class="refine-link">Edit data sources…</button>
         </div>
+        <div id="filters">
+          <div class="refine-group">
+            <label class="refine-title" for="days">Changed</label>
+            <select id="days">
+              <option value="">Any time</option>
+              <option value="1">Last 24 hours</option>
+              <option value="7">Last 7 days</option>
+              <option value="30">Last 30 days</option>
+              <option value="365">Last 12 months</option>
+            </select>
+          </div>
+          <div id="facets"></div>
+        </div>
         <div class="refine-group">
           <button id="graph-toggle" class="refine-link">🕸 Graph view</button>
         </div>
@@ -1536,6 +1631,8 @@
           params.set("q", state.q);
           params.set("mode", state.mode);
           if (state.category) params.set("category", state.category);
+          for (const name of ["days", "filter", "sort"])
+            if (state[name]) params.set(name, state[name]);
         }
         return params.size ? `?${params}` : location.pathname;
       }
@@ -1551,6 +1648,9 @@
           q: params.get("q"),
           mode: params.get("mode") || "content",
           category: CATEGORIES.some(([n]) => n === name) ? name : "",
+          days: params.get("days"),
+          filter: params.get("filter"),
+          sort: params.get("sort"),
         };
       }
 
@@ -1588,6 +1688,7 @@
           case "search":
             $("#search").value = state.q || "";
             category = state.category || "";
+            restrict(state);
             setSearchMode(state.mode || "query");
             executeSearchNow(state.q || "");
             break;
@@ -1647,6 +1748,74 @@
         renderCategories();
       }
 
+      // What limits a content or file search besides the words: the last days,
+      // ticked filters (keys of /api/find's facets) and the order.
+      const filters = new Set();
+      function restrict({ days, filter, sort }) {
+        const select = $("#days");
+        select.value = days || "";
+        if (select.selectedIndex < 0) select.value = "";
+        filters.clear();
+        for (const key of (filter || "").split(" ")) if (key) filters.add(key);
+        newestFirst = sort === "newest";
+      }
+      let newestFirst = false;
+      const isRestricted = () => filters.size > 0 || $("#days").value !== "";
+
+      const FACET_GROUPS = [
+        ["type", "Type"],
+        ["people", "People"],
+        ["tag", "Tags"],
+      ];
+      // `facets` belong to the shown results; ticked ones always stay.
+      function renderFacets(facets, showCounts) {
+        const box = clear($("#facets"));
+        for (const [group, label] of FACET_GROUPS) {
+          // Not those that leave a single file.
+          const shown = facets.filter(
+            (f) => f.group === group && (f.count > 1 || filters.has(f.key)),
+          );
+          for (const key of filters) {
+            const own = key.startsWith("#") ? "tag" : key.split(":")[0];
+            if (own === group && !shown.some((f) => f.key === key))
+              shown.unshift({
+                key,
+                label: key.replace(/^(#|\w+:)/, "").replaceAll("_", " "),
+                count: 0,
+              });
+          }
+          // One value for everything is nothing to choose from.
+          if (!shown.some((f) => filters.has(f.key)) && shown.length < 2) continue;
+          box.appendChild(
+            el(
+              "div",
+              { class: "refine-group" },
+              el("div", { class: "refine-title", text: label }),
+              ...shown.map((f) => {
+                const tick = el("input", {
+                  type: "checkbox",
+                  onchange: () => {
+                    if (tick.checked) filters.add(f.key);
+                    else filters.delete(f.key);
+                    runSearch();
+                  },
+                });
+                tick.checked = filters.has(f.key);
+                return el(
+                  "label",
+                  { title: f.label },
+                  tick,
+                  el("span", { class: "facet-name", text: f.label }),
+                  showCounts
+                    ? el("span", { class: "refine-count", text: f.count.toLocaleString() })
+                    : null,
+                );
+              }),
+            ),
+          );
+        }
+      }
+
       const CATEGORIES = [
         ["", "All", "🗂"],
         ["note", "Notes", "📝"],
@@ -1669,6 +1838,7 @@
       function renderCategories() {
         const bar = clear($("#categories"));
         bar.style.display = searchMode === "query" ? "none" : "";
+        $("#filters").style.display = bar.style.display;
         for (const [name, label, icon] of CATEGORIES) {
           const count = categoryCounts[name];
           bar.appendChild(
@@ -1720,6 +1890,8 @@
             params.set("mode", mode);
             params.set("limit", limit);
             if (category) params.set("category", category);
+            for (const [name, value] of Object.entries(restriction()))
+              if (value) params.set(name, value);
           }
           const response = await fetch(
             `/api/${mode === "query" ? "search" : "find"}?${params}`,
@@ -1732,9 +1904,10 @@
           if (mode === "query") renderResults(content, res);
           else {
             updateCategoryCounts(res);
+            renderFacets(res.facets, !res.best_only);
             renderMatches(content, res, q, kept);
           }
-          navigateTo({ view: "search", q, mode, category });
+          navigateTo({ view: "search", q, mode, category, ...restriction() });
         } catch (e) {
           if (number === searchNumber) renderError(content, "Search failed", e);
         } finally {
@@ -1764,6 +1937,12 @@
 
       let selectMatch = null; // moves the selection of the shown list
 
+      const restriction = () => ({
+        days: $("#days").value,
+        filter: [...filters].join(" "),
+        sort: searchMode === "content" && newestFirst ? "newest" : "",
+      });
+
       function showCategory(name) {
         category = name;
         renderCategories();
@@ -1784,6 +1963,17 @@
                 : "No data source is ticked",
             ),
           );
+          if (isRestricted())
+            content.lastChild.appendChild(
+              el("button", {
+                class: "show-more",
+                text: "Search without the filters",
+                onclick: () => {
+                  restrict({});
+                  runSearch();
+                },
+              }),
+            );
           return;
         }
         content.classList.add("results-mode");
@@ -1801,10 +1991,7 @@
         const list = el(
           "div",
           { class: "results-pane", tabindex: "0", "aria-label": "Results" },
-          el("div", {
-            class: "found-title",
-            text: title,
-          }),
+          el("div", { class: "found-title" }, title, orderChoice(q)),
           el(
             "div",
             { class: "result-head" },
@@ -1861,6 +2048,25 @@
         content.appendChild(split);
         select(kept ? kept.selected : 0);
         list.scrollTop = kept ? kept.top : 0;
+      }
+
+      // Files are always listed newest first.
+      function orderChoice(q) {
+        if (searchMode !== "content" || !q) return null;
+        const choice = el(
+          "select",
+          {
+            "aria-label": "Order",
+            onchange: () => {
+              newestFirst = choice.value === "newest";
+              runSearch();
+            },
+          },
+          el("option", { value: "", text: "Best match first" }),
+          el("option", { value: "newest", text: "Newest first" }),
+        );
+        choice.value = newestFirst ? "newest" : "";
+        return choice;
       }
 
       // The heading above the best files of a category.
@@ -2007,6 +2213,13 @@
 
         const text = buildNoteBody(res);
         const marks = pattern ? markWords(text, pattern) : [];
+        const code = text.querySelector(".plain-text");
+        const lineOf = (node) => {
+          const before = document.createRange();
+          before.setStart(code, 0);
+          before.setEndBefore(node);
+          return before.toString().split("\n").length;
+        };
         let at = -1;
         const position = el("span");
         const go = (index, scroll) => {
@@ -2044,6 +2257,10 @@
               button("▶", "Next match", 1),
               position,
               el("span", { class: "spacer" }),
+              emacsButton(m.filename, m.type, () => {
+                if (code && at >= 0) return lineOf(marks[at]);
+                return (hit || m.hits[0])?.line;
+              }),
               folderButton(m.filename),
               el("button", {
                 text: "Open",
@@ -2060,14 +2277,7 @@
         const after = (node) =>
           heading.contains(node) ||
           heading.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING;
-        const code = hit && !heading && text.querySelector(".plain-text");
-        const lineOf = (node) => {
-          const before = document.createRange();
-          before.setStart(code, 0);
-          before.setEndBefore(node);
-          return before.toString().split("\n").length;
-        };
-        const wanted = heading ? after : code ? (mark) => lineOf(mark) >= hit.line : () => true;
+        const wanted = heading ? after : hit && code ? (mark) => lineOf(mark) >= hit.line : () => true;
         // The first page stays in view until a match is asked for.
         go(Math.max(marks.findIndex(wanted), 0), Boolean(hit));
         if (heading) heading.scrollIntoView({ block: "center" });
@@ -2146,12 +2356,14 @@
 
       // Whether this page is open on the computer the server runs on.
       let onServer = false;
+      let hasEmacs = false;
       async function loadSources() {
         const response = await fetch("/api/sources");
         if (!response.ok) throw new Error(await response.text());
         const res = await response.json();
         sourceList = res.sources;
         onServer = res.can_edit;
+        hasEmacs = res.emacs;
         renderSources(res.can_edit);
         clearTimeout(sourcesPoll);
         if (
@@ -2176,7 +2388,7 @@
             for (const other of $$("input[data-source]"))
               if (other.dataset.source === s.name) other.checked = tick.checked;
             setStatus("", false);
-            if ($("#search").value.trim() || searchMode === "files") runSearch();
+            if ($("#search").value.trim() || searchMode === "files" || $(".start")) runSearch();
           },
         });
         tick.checked = s.served && !sourcesOff().has(s.name);
@@ -2525,20 +2737,32 @@
         return el("button", {
           text: "Show in folder",
           title: "Show this file in its folder on this computer",
-          onclick: async () => {
-            try {
-              const response = await fetch("/api/reveal", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ filename }),
-              });
-              if (!response.ok) throw new Error(await response.text());
-              setStatus("", false);
-            } catch (e) {
-              $("#status-text").textContent = `Could not show the folder: ${e.message}`;
-            }
-          },
+          onclick: () => openOutside("/api/reveal", { filename }),
         });
+      }
+
+      // Only for text. `line` gives the line to go to, if one is known.
+      function emacsButton(filename, type, line) {
+        if (!hasEmacs || !(filename.endsWith(".md") || type === "code")) return null;
+        return el("button", {
+          text: "Edit in Emacs",
+          title: "Open this file in the running Emacs",
+          onclick: () => openOutside("/api/edit", { filename, line: line() }),
+        });
+      }
+
+      async function openOutside(url, file) {
+        try {
+          const response = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(file),
+          });
+          if (!response.ok) throw new Error(await response.text());
+          setStatus("", false);
+        } catch (e) {
+          $("#status-text").textContent = `Could not open the file: ${e.message}`;
+        }
       }
 
       function buildNoteContentDOM(res, opts = {}) {
@@ -2558,11 +2782,14 @@
               text: "🕸 View in Graph",
             }),
           );
-          const folder = folderButton(res.filename);
-          if (folder) {
-            folder.className = "filter-tab";
-            folder.style.margin = "8px 0 0 8px";
-            header.appendChild(folder);
+          const outside = [
+            emacsButton(res.filename, res.type, () => Number(opts.highlightLine) || undefined),
+            folderButton(res.filename),
+          ];
+          for (const button of outside.filter(Boolean)) {
+            button.className = "filter-tab";
+            button.style.margin = "8px 0 0 8px";
+            header.appendChild(button);
           }
         } else {
           header.appendChild(
@@ -3109,14 +3336,69 @@
       function renderWelcome() {
         lastSearchFilenames = null;
         exitGraphMode($("#content"));
-        clear($("#content")).appendChild(
-          buildEmpty(
-            "🔍",
-            "Search your notes",
-            SEARCH_MODES[searchMode].hint,
-          ),
+        renderFacets([], false);
+        const start = el(
+          "div",
+          { class: "start" },
+          el("p", { class: "start-hint", text: SEARCH_MODES[searchMode].hint }),
         );
+        const content = clear($("#content"));
+        content.classList.add("results-mode");
+        content.appendChild(start);
         navigateTo({ view: "welcome" });
+        loadStart(start).catch((e) => console.error("loadStart failed:", e));
+      }
+
+      // Recent files and open todos, shown before a search.
+      async function loadStart(start) {
+        const sources = selectedSources();
+        const query = sources ? `?${new URLSearchParams({ sources: sources.join(",") })}` : "";
+        const response = await fetch(`/api/start${query}`);
+        if (!response.ok) throw new Error(await response.text());
+        const { notes, documents, todos } = await response.json();
+
+        const section = (title, rows) =>
+          rows.length ? start.appendChild(el("section", null, el("h2", { text: title }), ...rows)) : null;
+        const file = (m) =>
+          el(
+            "button",
+            { class: "start-row", onclick: () => openNote(m.filename) },
+            el("div", { text: m.title }),
+            el("span", { text: formatCardDate(m.updated) || "" }),
+            matchPlace(m),
+          );
+        const now = new Date();
+        const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+          .map((n) => String(n).padStart(2, "0"))
+          .join("");
+        const todo = (t) => {
+          const due = (t.due_date || "").replace(/^(\d{4})(\d\d)(\d\d)$/, "$1-$2-$3");
+          return el(
+            "button",
+            { class: "start-row", onclick: () => openNote(t.filename, t.line_number) },
+            el("div", { text: t.text, title: t.text }),
+            due
+              ? el("span", {
+                  class: t.due_date < today ? "overdue" : "",
+                  text: `${t.due_date < today ? "overdue" : "due"} ${due}`,
+                })
+              : null,
+            el("span", { class: "match-file short", text: t.filename, title: t.filename }),
+          );
+        };
+        const SHOWN_TODOS = 8;
+        const rows = todos.slice(0, SHOWN_TODOS).map(todo);
+        if (todos.length > SHOWN_TODOS) {
+          const more = el("button", {
+            class: "match-more",
+            text: `Show all ${todos.length.toLocaleString()}`,
+            onclick: () => more.replaceWith(...todos.slice(SHOWN_TODOS).map(todo)),
+          });
+          rows.push(more);
+        }
+        section("Open todos", rows);
+        section("Recent notes", notes.map(file));
+        section("Recent documents", documents.map(file));
       }
       function renderError(content, title, e) {
         exitGraphMode(content);
@@ -3181,9 +3463,13 @@
       const reset = () => {
         $("#search").value = "";
         category = "";
+        restrict({});
         renderCategories();
         runSearch();
       };
+      $("#days").addEventListener("change", () => {
+        if ($("#search").value.trim() || searchMode === "files") runSearch();
+      });
       $("#reset").addEventListener("click", () => {
         reset();
         $("#search").focus();
@@ -3191,13 +3477,12 @@
 
       setSearchMode(localStorage.getItem("ns-search-mode"));
       const start = stateFromURL();
-      if (!start) renderWelcome();
       loadAutocompleteData();
       loadSources()
         .catch((e) => console.error("loadSources failed:", e))
         .then(() => {
           if (start) applyHistoryState(start);
-          else if (searchMode === "files") runSearch();
+          else runSearch();
         });
     </script>
   </body>
