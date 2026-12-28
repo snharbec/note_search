@@ -2201,7 +2201,7 @@ mod tests {
         if crate::embeddings::embeddings_enabled() {
             return Ok(()); // would call a live Ollama
         }
-        let results = db.search_hybrid("tomato basil", &[], &[], 10)?;
+        let results = db.search_hybrid("soup with tomato basil", &[], &[], 10)?;
         let lines: Vec<i32> = results.iter().map(|(s, _)| s.start_line).collect();
         assert_eq!(lines.len(), 2, "any-word match, b.md excluded");
         assert!(results[0].0.text.contains("Kitchen"), "both words rank first");

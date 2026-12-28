@@ -34,7 +34,7 @@ note_search [OPTIONS] [COMMAND]
   - `--limit <N>`: Maximum number of results (default: 10)
   - `--format <FORMAT>`: Configure output format using placeholders
   - `--absolute-path`: Output absolute paths instead of relative paths
-- `search`: One search for when you don't know the exact words - ranks segments by keyword relevance (any word) and, if `EMBEDDING_MODEL` is set, by meaning, merged into one list (see [Full-Text Search and Ranking](#full-text-search-and-ranking))
+- `search`: One search for when you don't know the exact words - up to three words find the segments that contain them; longer phrases rank segments by keyword relevance (any word) and, if `EMBEDDING_MODEL` is set, by meaning, merged into one list (see [Full-Text Search and Ranking](#full-text-search-and-ranking))
   - `<PHRASE>`: Words or phrase to search for
   - `--tags`, `--links`, `--limit`, `--format`, `--absolute-path`: same as `similar`
 - `orphans`: List notes that no other note links to (by filename or alias) - they can only be found by searching for words they contain
@@ -228,7 +228,7 @@ Word search in `notes` and `segments` (`--text`, and plain words in `--query`) u
 
 `todos --text` and the todo side of `--query` words stay a case-insensitive substring match on the todo text and frontmatter.
 
-`note_search search "<phrase>"` goes one step further for segments. It combines the keyword ranking with meaning-based ranking (when `EMBEDDING_MODEL` is set) using reciprocal rank fusion, so a section ranks high if it's near the top of either list. For a single word, the sections containing it come first, followed by those that only match by meaning.
+`note_search search "<phrase>"` goes one step further for segments. It combines the keyword ranking with meaning-based ranking (when `EMBEDDING_MODEL` is set) using reciprocal rank fusion, so a section ranks high if it's near the top of either list. Phrases of up to three words are searched by keyword only: sections with all the words or, if there are none, with any of them. Use `similar` to search by meaning with fewer words.
 
 ### Obsidian-like Query Syntax
 
@@ -715,7 +715,7 @@ note_search web --watch
 
 The page is laid out like a desktop search: search box on top, the *Refine* panel on the left, categories (notes, documents, images, ...) above the result list, and a preview of the selected file below it. *Search in* offers:
 
-- **Content** — sections that best match the words, and with `EMBEDDING_MODEL` the meaning, like `note_search search` and `SPC n /` in Emacs. Limit it with `#tag`, `@note` or `[[note]]`, `in:source` and `type:document`.
+- **Content** — sections that contain the words; from four words on, those that best match the words and, with `EMBEDDING_MODEL`, the meaning, like `note_search search` and `SPC n /` in Emacs. Limit it with `#tag`, `@note` or `[[note]]`, `in:source` and `type:document`.
 - **File names** — files where every word is part of the path, title, `#tag`, `@link` or an attribute (`people:alex`), newest first, like `note-search-open-note` in Emacs. `!word` leaves files out.
 - **Notes and todos** — the `--query` syntax.
 

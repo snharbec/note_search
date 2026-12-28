@@ -179,12 +179,15 @@ impl DatabaseService {
             .with_condition(self.condition.as_deref())
     }
 
-    /// Hybrid search: segments ranked by both keyword relevance (full-text
+    /// Up to three words are searched by keyword only: segments with all of
+    /// them or, if there are none, with any. So few words say little about
+    /// the meaning, and the closest segments would mostly be unrelated.
+    ///
+    /// Longer phrases get a hybrid search: segments ranked by both keyword relevance (full-text
     /// index, any word) and - when `EMBEDDING_MODEL` is set - meaning
     /// (embedding similarity), merged with reciprocal rank fusion. A segment
     /// near the top of either list ranks high; one near the top of both
-    /// ranks highest. For a single word, segments containing it come before
-    /// those that only match by meaning. If the embedding call fails, falls
+    /// ranks highest. If the embedding call fails, falls
     /// back to keyword ranking with a warning. Results matched by keyword get
     /// their `similarity` too.
     pub fn search_hybrid(
@@ -198,12 +201,17 @@ impl DatabaseService {
         let keyword_criteria = SearchCriteria {
             database_path: self.database_path.clone(),
             text: Some(phrase.to_string()),
-            text_match_any: true,
+            text_match_any: !is_short(phrase),
             tags: tags.to_vec(),
             links: links.to_vec(),
             ..Default::default()
         };
-        let mut keyword = self.search_segments(&keyword_criteria)?;
+        let (mut keyword, _) =
+            with_relaxed_fallback(&keyword_criteria, |c| self.search_segments(c))?;
+        if is_short(phrase) {
+            keyword.truncate(limit);
+            return Ok(fuse_rankings(&[keyword]));
+        }
         keyword.truncate(CANDIDATES);
 
         let mut semantic = Vec::new();
@@ -222,7 +230,7 @@ impl DatabaseService {
             }
         }
 
-        let mut fused = rank_hybrid(phrase, keyword, semantic);
+        let mut fused = fuse_rankings(&[keyword, semantic]);
         fused.truncate(limit);
         Ok(fused)
     }
@@ -553,28 +561,13 @@ fn copy_similarity(from: &[SegmentResult], to: &mut [SegmentResult]) {
     }
 }
 
-/// Merge the `keyword` and `semantic` results for `phrase`, best first. One
-/// word says little about the meaning, so there the segments that contain it
-/// come first; the scores then only compare segments within each group.
-fn rank_hybrid(
-    phrase: &str,
-    keyword: Vec<SegmentResult>,
-    semantic: Vec<SegmentResult>,
-) -> Vec<(SegmentResult, f32)> {
-    let words = phrase
+/// Whether `phrase` has at most three words, not counting punctuation.
+fn is_short(phrase: &str) -> bool {
+    phrase
         .split_whitespace()
         .filter(|w| w.contains(char::is_alphanumeric))
-        .count();
-    let containing: std::collections::HashSet<(String, i32)> = keyword
-        .iter()
-        .map(|seg| (seg.filename.clone(), seg.start_line))
-        .collect();
-    let mut fused = fuse_rankings(&[keyword, semantic]);
-    if words == 1 {
-        // Stable, so each group stays best first.
-        fused.sort_by_key(|(seg, _)| !containing.contains(&(seg.filename.clone(), seg.start_line)));
-    }
-    fused
+        .count()
+        <= 3
 }
 
 /// Reciprocal rank fusion of several best-first segment lists: each list
@@ -831,18 +824,36 @@ mod tests {
     }
 
     #[test]
-    fn test_rank_hybrid_single_word_puts_containing_segments_first() {
-        let names = |phrase: &str| -> Vec<String> {
-            let keyword = ["k1", "both", "k3"].map(|n| seg(n, "x")).to_vec();
-            let semantic = ["s1", "s2", "both"].map(|n| seg(n, "x")).to_vec();
-            rank_hybrid(phrase, keyword, semantic)
-                .into_iter()
-                .map(|(s, _)| s.filename)
-                .collect()
+    fn test_short_search_is_by_word_only() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::TempDir::new()?;
+        let db_path = dir.path().join("test.db");
+        let conn = Connection::open(&db_path)?;
+        crate::markdown_parser::init_database_schema(&conn)?;
+        conn.execute_batch(
+            "INSERT INTO markdown_data (filename, updated) VALUES ('a.md', 0), ('b.md', 0);
+             INSERT INTO segments (filename, start_line, end_line, text, breadcrumb)
+             VALUES ('a.md', 1, 2, 'red apple', ''), ('b.md', 1, 2, 'green apple', '');",
+        )?;
+        let db = DatabaseService::new(db_path.to_str().unwrap());
+        let found = |phrase: &str| -> Result<Vec<String>> {
+            let results = db.search_hybrid(phrase, &[], &[], 10)?;
+            assert!(results.iter().all(|(s, _)| s.similarity.is_none()));
+            let mut names: Vec<_> = results.into_iter().map(|(s, _)| s.filename).collect();
+            names.sort();
+            Ok(names)
         };
-        assert_eq!(names("film"), ["both", "k1", "k3", "s1", "s2"]);
-        assert_eq!(names(" film - "), ["both", "k1", "k3", "s1", "s2"]);
-        assert_eq!(names("good film"), ["both", "k1", "s1", "s2", "k3"]);
+        assert_eq!(found("dune")?, [""; 0]);
+        assert_eq!(found("apple")?, ["a.md", "b.md"]);
+        assert_eq!(found("red - apple")?, ["a.md"]);
+        assert_eq!(found("red pear")?, ["a.md"]); // no section has both
+        Ok(())
+    }
+
+    #[test]
+    fn test_is_short() {
+        assert!(is_short("dune"));
+        assert!(is_short("one two - three"));
+        assert!(!is_short("one two three four"));
     }
 
     #[test]

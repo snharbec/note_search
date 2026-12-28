@@ -36,7 +36,7 @@ These mirror the Neovim plugin's `<leader>n` keys.
 
 | Key | Command | What it does |
 | --- | --- | --- |
-| `SPC n /` | `note-search-search` | The main search: type words, or select text first, and get the best matching sections as you type, with the words highlighted. Further matches of the same note are indented below its first one. Any word counts, and with `EMBEDDING_MODEL` the meaning too; for a single word, sections containing it come first. Takes filters (see below); `C-c ?` shows the syntax. `C-o` note actions |
+| `SPC n /` | `note-search-search` | The main search: type words, or select text first, and get the best matching sections as you type, with the words highlighted. Further matches of the same note are indented below its first one. Up to three words find sections that contain them all (or any, if none has all); from four words on, any word counts, and with `EMBEDDING_MODEL` the meaning too. Takes filters (see below); `C-c ?` shows the syntax. `C-o` note actions |
 | `SPC n t` | `note-search-daily` | Today's daily note |
 | `SPC n T` | `note-search-day-note` | Daily note for a date |
 | `SPC n n` | `note-search-open-note` | Pick a note, recently changed first. Each typed word must match (any order with orderless) the path, title, `#tag`, `@link` or a frontmatter field like `type:project`. Takes the filters of the main search too, such as `in:jira` (see below); `TAB` completes them and `C-c ?` shows the syntax. The preview highlights the words. `C-o` (embark): `i` insert link, `o` open in other window, `b` backlinks. `C-s` toggles between this picker and `note-search-segments`, keeping the input. `C-M-i` completes `#tag`, `@note` and the value after `attr:` (`type:x` becomes `[type:x]`, `!x` becomes `-x`; attribute values must then be complete) |
@@ -52,7 +52,7 @@ These mirror the Neovim plugin's `<leader>n` keys.
 | `SPC n s l` | `note-search-live-search` | Search as you type |
 | `SPC n L` | `note-search-list` | All notes, newest first; narrow with `@link #tag word` (all must match). `C-M-i` completes `@note`, `#tag` and `[attr:value]`; `C-o` note actions; `C-s` switches to segments |
 | `SPC n S` | `note-search-segments` | Same for heading sections (segments); opens at the heading. `C-M-i` completes like `SPC n L`; `C-o` note actions (open in other window goes to the section); `C-s` switches to `note-search-open-note` |
-| `SPC n b`, `SPC n s m` | `note-search-ranked-search` | Sections that best match the selected text or, without a selection, a phrase you type (keywords, plus meaning with `EMBEDDING_MODEL`); for when you don't know the exact words |
+| `SPC n b`, `SPC n s m` | `note-search-ranked-search` | Sections that best match the selected text or, without a selection, a phrase you type (keywords, plus meaning with `EMBEDDING_MODEL` from four words on); for when you don't know the exact words |
 | `SPC n s S` | `note-search-similar` | Notes closest in meaning to the current note, best first (needs `EMBEDDING_MODEL`) |
 | `SPC n s c` | `note-search-similar-section` | Same, but compares only the heading section at point |
 | `SPC n s b` | `note-search-search-body` | Text in note bodies |
@@ -106,7 +106,7 @@ words: `#`, `@` and `[[ ]]` in it do not become filters.
 - `note-search-search` shows title, heading, text and, at the right edge, the folder. Markup is left
   out, and the text starts where a typed word is visible. With `EMBEDDING_MODEL`, the dimmed number
   in front is the similarity in meaning (at most 1.00). It doesn't decide the order alone, as
-  matching words count too, and is missing for sections that are only a heading.
+  matching words count too, and is missing for searches of up to three words and for sections that are only a heading.
 - Notes without a title of their own show their file name in readable form, JIRA issues the summary
   from their first heading, which `note-search-open-note` also searches.
 
