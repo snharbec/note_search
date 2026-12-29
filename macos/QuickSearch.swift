@@ -39,6 +39,30 @@ struct Found: Decodable {
     let matches: [Match]
 }
 
+struct DataSource: Decodable {
+    /// What the server needs to know to save it.
+    struct Entry: Encodable {
+        let name: String
+        let dir: String
+        let code: Bool
+    }
+    let name: String
+    let dir: String
+    let code: Bool
+    let count: Int
+    let editable: Bool
+    let status: String?
+    var entry: Entry { Entry(name: name, dir: dir, code: code) }
+}
+
+struct DataSources: Decodable {
+    let sources: [DataSource]
+    let canEdit: Bool
+    enum CodingKeys: String, CodingKey {
+        case sources, canEdit = "can_edit"
+    }
+}
+
 struct Failure: LocalizedError {
     let errorDescription: String?
 }
@@ -59,22 +83,24 @@ struct Server {
         return (try? JSONDecoder().decode(Values.self, from: data))?.values ?? []
     }
 
-    func sources() async -> [String] {
-        struct Sources: Decodable {
-            struct Source: Decodable { let name: String }
-            let sources: [Source]
-        }
-        guard let data = try? await send(request("api/sources")) else { return [] }
-        return (try? JSONDecoder().decode(Sources.self, from: data))?.sources.map(\.name) ?? []
+    func dataSources() async throws -> DataSources {
+        try JSONDecoder().decode(DataSources.self, from: await send(request("api/sources")))
+    }
+
+    /// Makes `entries` the sources of the config file.
+    func save(_ entries: [DataSource.Entry]) async throws {
+        try await send("PUT", "api/sources", JSONEncoder().encode(entries))
     }
 
     /// `action` is open, edit or reveal.
     func ask(to action: String, _ filename: String, line: Int) async throws {
-        var request = request("api/\(action)")
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["filename": filename, "line": line])
-        _ = try await send(request)
+        try await send("POST", "api/\(action)",
+                       JSONSerialization.data(withJSONObject: ["filename": filename, "line": line]))
+    }
+
+    func explain(_ error: Error) -> String {
+        (error as? URLError)?.code == .cannotConnectToHost
+            ? "note_search is not running at \(url.absoluteString)" : error.localizedDescription
     }
 
     func request(_ path: String, _ query: [String: String] = [:]) -> URLRequest {
@@ -85,6 +111,14 @@ struct Server {
             parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         }
         return URLRequest(url: parts.url!, timeoutInterval: 20)
+    }
+
+    private func send(_ method: String, _ path: String, _ json: Data) async throws {
+        var request = request(path)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = json
+        _ = try await send(request)
     }
 
     private func send(_ request: URLRequest) async throws -> Data {
@@ -119,6 +153,7 @@ final class Search: ObservableObject {
 
     let server: Server
     var close: () -> Void = {}
+    var editSources: () -> Void = {}
     private var searching: Task<Void, Never>?
 
     let preview: Preview
@@ -142,7 +177,7 @@ final class Search: ObservableObject {
                 let found = try await server.find(query, inNames: inNames)
                 if !Task.isCancelled { show(found, found.isEmpty ? "Nothing found" : nil) }
             } catch {
-                if !Task.isCancelled { show([], explain(error)) }
+                if !Task.isCancelled { show([], server.explain(error)) }
             }
         }
     }
@@ -152,8 +187,8 @@ final class Search: ObservableObject {
         names = [:]
         Task {
             async let tags = server.values("tags"), links = server.values("links")
-            async let attributes = server.values("attributes"), sources = server.sources()
-            let found = await ["#": tags, "@": links, "in": sources,
+            async let attributes = server.values("attributes"), sources = server.dataSources()
+            let found = await ["#": tags, "@": links, "in": (try? sources)?.sources.map(\.name) ?? [],
                                ":": Completion.fileTimes + attributes.filter { !Completion.fileTimes.contains($0) }]
             names.merge(found) { _, new in new }
             suggest()
@@ -243,11 +278,6 @@ final class Search: ObservableObject {
         open()
     }
 
-    private func explain(_ error: Error) -> String {
-        (error as? URLError)?.code == .cannotConnectToHost
-            ? "note_search is not running at \(server.url.absoluteString)" : error.localizedDescription
-    }
-
     private func show(_ found: [Match], _ text: String?) {
         busy = false
         matches = found
@@ -273,7 +303,7 @@ final class Search: ObservableObject {
             do {
                 try await server.ask(to: action(file), file, line: line)
                 close()
-            } catch { message = explain(error) }
+            } catch { message = server.explain(error) }
         }
     }
 
@@ -307,6 +337,9 @@ struct SearchView: View {
                 if search.busy { ProgressView().controlSize(.small) }
                 Text(search.inNames ? "Names" : "Content")
                     .font(.callout).foregroundStyle(.secondary)
+                Button(action: search.editSources) { Image(systemName: "gearshape") }
+                    .buttonStyle(.plain).font(.callout).foregroundStyle(.secondary)
+                    .help("Data sources (⌘,)")
             }
             .font(.system(size: 24, weight: .light))
             .padding(.horizontal, 18)

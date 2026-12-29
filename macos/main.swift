@@ -12,10 +12,14 @@ final class Panel: NSPanel {
 
 @MainActor
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
-    let search = Search(server: Server(
-        url: UserDefaults.standard.string(forKey: "server").flatMap(URL.init) ?? URL(string: "http://localhost:3000")!))
+    static let server = Server(
+        url: UserDefaults.standard.string(forKey: "server").flatMap(URL.init) ?? URL(string: "http://localhost:3000")!)
+    let search = Search(server: App.server)
+    let sources = Sources(server: App.server)
     let panel = Panel(contentRect: NSRect(origin: .zero, size: SearchView.size),
                       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    let sourcesWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 480),
+                                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
     let icon = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let login = NSMenuItem(title: "Start at Login", action: #selector(toggleLogin), keyEquivalent: "")
     var shortcut: EventHotKeyRef?
@@ -28,6 +32,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.delegate = self
+        sourcesWindow.title = "Data Sources"
+        sourcesWindow.isReleasedWhenClosed = false
+        sourcesWindow.contentView = NSHostingView(rootView: SourcesView(sources: sources))
+        sourcesWindow.center()
+        sources.isOpen = { [sourcesWindow] in sourcesWindow.isVisible }
+        search.editSources = { [weak self] in self?.editSources() }
         search.close = { [panel] in panel.orderOut(nil) }
         search.cursor = { [panel] in (panel.firstResponder as? NSTextView)?.selectedRange().location }
         search.moveCursor = { [panel] position in
@@ -41,6 +51,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         let menu = NSMenu()
         menu.addItem(withTitle: registered ? "Search  ⌃⌥Space" : "Search (⌃⌥Space is taken)",
                      action: #selector(toggle), keyEquivalent: "")
+        menu.addItem(withTitle: "Data Sources…", action: #selector(editSources), keyEquivalent: "")
         menu.addItem(login)
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate), keyEquivalent: "q")
@@ -61,6 +72,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
 
     /// Whether `event` was a key of the search window.
     func handle(_ event: NSEvent) -> Bool {
+        if sourcesWindow.isKeyWindow {
+            switch Int(event.keyCode) {
+            case kVK_Escape where (sourcesWindow.firstResponder as? NSTextView)?.hasMarkedText() != true:
+                sourcesWindow.close()
+            case _ where event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "w":
+                sourcesWindow.close()
+            default: return edit(event)
+            }
+            return true
+        }
         guard panel.isKeyWindow else { return false }
         // Return, Escape and the arrows belong to an input method while it composes.
         if (panel.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
@@ -76,15 +97,28 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         case kVK_Tab: if !search.tab() { NSSound.beep() }
         case kVK_Return, kVK_ANSI_KeypadEnter: command ? search.reveal() : search.enter()
         case kVK_LeftArrow where command && search.preview.followed != nil: search.preview.goBack()
-        default:
-            // An app without a main menu has no editing shortcuts.
-            let actions = ["a": #selector(NSText.selectAll), "c": #selector(NSText.copy(_:)),
-                           "v": #selector(NSText.paste), "x": #selector(NSText.cut),
-                           "z": Selector(("undo:"))]
-            guard command, let action = actions[event.charactersIgnoringModifiers ?? ""] else { return false }
-            return NSApp.sendAction(action, to: nil, from: self)
+        case _ where command && event.charactersIgnoringModifiers == ",": editSources()
+        default: return edit(event)
         }
         return true
+    }
+
+    /// An app without a main menu has no editing shortcuts.
+    func edit(_ event: NSEvent) -> Bool {
+        let actions = ["a": #selector(NSText.selectAll), "c": #selector(NSText.copy(_:)),
+                       "v": #selector(NSText.paste), "x": #selector(NSText.cut),
+                       "z": Selector(("undo:"))]
+        guard event.modifierFlags.contains(.command),
+              let action = actions[event.charactersIgnoringModifiers ?? ""] else { return false }
+        return NSApp.sendAction(action, to: nil, from: self)
+    }
+
+    @objc func editSources() {
+        panel.orderOut(nil)
+        sources.load()
+        // The app is not in the Dock, so its window would open behind the others.
+        NSApp.activate(ignoringOtherApps: true)
+        sourcesWindow.makeKeyAndOrderFront(nil)
     }
 
     @objc func toggle() { panel.isVisible ? panel.orderOut(nil) : show() }

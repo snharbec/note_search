@@ -8,6 +8,6 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp Info.plist "$app/Contents/"
 swiftc -O -swift-version 5 -enable-bare-slash-regex -target "$(uname -m)-apple-macos14" \
-  main.swift QuickSearch.swift Completion.swift Preview.swift -o "$app/Contents/MacOS/NoteSearch"
+  main.swift QuickSearch.swift Completion.swift Preview.swift Sources.swift -o "$app/Contents/MacOS/NoteSearch"
 codesign --force --sign "${SIGN_IDENTITY:--}" "$app"
 echo "Built $(cd "$app" && pwd)"
