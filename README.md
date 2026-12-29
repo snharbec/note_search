@@ -786,15 +786,15 @@ cp -R "target/Note Search.app" /Applications/
 open -a "Note Search"
 ```
 
-`⌃⌥Space` shows and hides the window, as does the icon in the menu bar, which also has "Start at Login". The search understands the same filters as the web page.
+`⌃⌥Space` shows and hides the window, as does the icon in the menu bar, which also has "Start at Login". The search understands the same filters as the web page and suggests `#tags`, `@notes`, sources, and the names (after `:`) and values of attributes. `↑` `↓` choose a suggestion, `⇥` or `↩` takes it.
 
 | Key | Action |
 | --- | --- |
 | `↑` `↓` | select a result |
 | `↩` | open: notes and source code in Emacs, documents, images and mails in their own program |
 | `⌘↩` | show the file, or the document a note was converted from, in Finder |
-| `⇥` | search content or file names |
-| `Esc` | hide the window |
+| `⇥` | complete the filter at the cursor; otherwise switch between content and file names |
+| `Esc` | close the suggestions, then the window |
 
 If the server is not at `http://localhost:3000`: `defaults write com.note_search.quick server http://localhost:8080`, then restart the app.
 

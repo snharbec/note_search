@@ -29,6 +29,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.delegate = self
         search.close = { [panel] in panel.orderOut(nil) }
+        search.cursor = { [panel] in (panel.firstResponder as? NSTextView)?.selectedRange().location }
+        search.moveCursor = { [panel] position in
+            // After the field shows the new text.
+            DispatchQueue.main.async {
+                (panel.firstResponder as? NSTextView)?.setSelectedRange(NSRange(location: position, length: 0))
+            }
+        }
 
         let registered = registerShortcut()
         let menu = NSMenu()
@@ -58,12 +65,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         // Return, Escape and the arrows belong to an input method while it composes.
         if (panel.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
         let command = event.modifierFlags.contains(.command)
+        let suggesting = !search.suggestions.isEmpty
         switch Int(event.keyCode) {
+        case kVK_Escape where suggesting: search.closeSuggestions()
+        case kVK_DownArrow where suggesting: search.moveSuggestion(1)
+        case kVK_UpArrow where suggesting: search.moveSuggestion(-1)
         case kVK_Escape: panel.orderOut(nil)
         case kVK_DownArrow: search.select(search.selected + 1)
         case kVK_UpArrow: search.select(search.selected - 1)
-        case kVK_Tab: search.inNames.toggle()
-        case kVK_Return, kVK_ANSI_KeypadEnter: command ? search.reveal() : search.open()
+        case kVK_Tab: if !search.tab() { NSSound.beep() }
+        case kVK_Return, kVK_ANSI_KeypadEnter: command ? search.reveal() : search.enter()
         default:
             // An app without a main menu has no editing shortcuts.
             let actions = ["a": #selector(NSText.selectAll), "c": #selector(NSText.copy(_:)),
@@ -84,6 +95,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
             panel.setFrameOrigin(NSPoint(x: area.midX - panel.frame.width / 2,
                                          y: area.midY - panel.frame.height / 2 + area.height * 0.08))
         }
+        search.loadNames()
         panel.makeKeyAndOrderFront(nil)
         // Typing replaces the last search.
         DispatchQueue.main.async { NSApp.sendAction(#selector(NSText.selectAll), to: nil, from: nil) }

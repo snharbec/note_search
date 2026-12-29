@@ -52,6 +52,22 @@ struct Server {
         return try JSONDecoder().decode(Found.self, from: await send(request("api/find", query))).matches
     }
 
+    /// The names in `list`: tags, links, attributes or attribute-values.
+    func values(_ list: String, key: String? = nil) async -> [String] {
+        struct Values: Decodable { let values: [String] }
+        guard let data = try? await send(request("api/\(list)", key.map { ["key": $0] } ?? [:])) else { return [] }
+        return (try? JSONDecoder().decode(Values.self, from: data))?.values ?? []
+    }
+
+    func sources() async -> [String] {
+        struct Sources: Decodable {
+            struct Source: Decodable { let name: String }
+            let sources: [Source]
+        }
+        guard let data = try? await send(request("api/sources")) else { return [] }
+        return (try? JSONDecoder().decode(Sources.self, from: data))?.sources.map(\.name) ?? []
+    }
+
     func picture(of match: Match) async -> NSImage? {
         (try? await send(request("api/preview", ["filename": match.filename]))).flatMap(NSImage.init(data:))
     }
@@ -88,13 +104,25 @@ struct Server {
 
 @MainActor
 final class Search: ObservableObject {
-    @Published var query = "" { didSet { if query != oldValue { search() } } }
+    @Published var query = "" { didSet { if query != oldValue { search(); suggest() } } }
     @Published var inNames = false { didSet { search() } }
     @Published private(set) var matches: [Match] = []
     @Published private(set) var selected = 0
     @Published private(set) var picture: NSImage?
     @Published private(set) var message: String?
     @Published private(set) var busy = false
+
+    /// Completions of the filter at the cursor, and the chosen one. There is
+    /// none while the typed text may just be a word.
+    @Published private(set) var suggestions: [Suggestion] = []
+    @Published private(set) var suggested: Int?
+    private var completion: Completion?
+    /// Whether what is typed is one of the suggestions.
+    private var typedOut = false
+    private var names: [String: [String]] = [:]
+    /// The cursor in the search field, in UTF-16 units.
+    var cursor: () -> Int? = { nil }
+    var moveCursor: (Int) -> Void = { _ in }
 
     let server: Server
     var close: () -> Void = {}
@@ -120,6 +148,102 @@ final class Search: ObservableObject {
                 if !Task.isCancelled { show([], explain(error)) }
             }
         }
+    }
+
+    /// Reads the names to complete again; the window calls this when it opens.
+    func loadNames() {
+        names = [:]
+        Task {
+            async let tags = server.values("tags"), links = server.values("links")
+            async let attributes = server.values("attributes"), sources = server.sources()
+            let found = await ["#": tags, "@": links, "in": sources,
+                               ":": Completion.fileTimes + attributes.filter { !Completion.fileTimes.contains($0) }]
+            names.merge(found) { _, new in new }
+            suggest()
+        }
+    }
+
+    private func suggest() {
+        let end = (query as NSString).length
+        completion = Completion(query: query, cursor: min(cursor() ?? end, end), attributes: names[":"] ?? [])
+        guard let completion else { return closeSuggestions() }
+        let list = switch completion.kind {
+        case .tag: "#"
+        case .note: "@"
+        case .source: "in"
+        case .name: ":"
+        case .value(let name): "\(name):"
+        }
+        if case .value(let name) = completion.kind, names[list] == nil,
+           !Completion.fileTimes.contains(name) {
+            closeSuggestions()
+            names[list] = []
+            Task {
+                names[list] = await server.values("attribute-values", key: name)
+                suggest()
+            }
+            return
+        }
+        suggestions = completion.suggestions(from: names[list] ?? [])
+        typedOut = suggestions.contains(where: isTyped)
+        if typedOut, suggestions.count == 1 { suggestions = [] }
+        suggested = suggestions.isEmpty || completion.kind == .name(sure: false) ? nil : 0
+    }
+
+    private func isTyped(_ suggestion: Suggestion) -> Bool {
+        let text = completion?.kind == .note ? suggestion.label : suggestion.text
+        return text.caseInsensitiveCompare(completion?.typed ?? "") == .orderedSame
+    }
+
+    func closeSuggestions() {
+        suggestions = []
+        suggested = nil
+    }
+
+    func moveSuggestion(_ step: Int) {
+        let count = suggestions.count
+        suggested = suggested.map { ($0 + step + count) % count } ?? (step > 0 ? 0 : count - 1)
+    }
+
+    func accept(_ index: Int) {
+        guard let completion, suggestions.indices.contains(index) else { return }
+        let text = suggestions[index].text
+        var range = completion.range
+        var isName = false
+        if case .name = completion.kind { isName = true }
+        // [[note]] replaces the @ too.
+        if completion.kind == .note { range = NSRange(location: range.location - 1, length: range.length + 1) }
+        let rest = (query as NSString).substring(from: range.upperBound)
+        // The values of an attribute are offered next.
+        let inserted = isName || rest.hasPrefix(" ") ? text : text + " "
+        let end = range.location + (inserted as NSString).length
+        let read = cursor
+        cursor = { end }
+        query = (query as NSString).replacingCharacters(in: range, with: inserted)
+        cursor = read
+        if !isName { closeSuggestions() }
+        moveCursor(end)
+    }
+
+    /// Tab completes a filter, otherwise it switches what is searched. False if
+    /// there is nothing to complete the filter with.
+    func tab() -> Bool {
+        if suggestions.isEmpty { suggest() }
+        if !suggestions.isEmpty {
+            accept(suggested ?? 0)
+        } else if completion != nil, !typedOut {
+            return false
+        } else {
+            inNames.toggle()
+        }
+        return true
+    }
+
+    /// Return takes a suggestion, unless it is typed already.
+    func enter() {
+        if let suggested, !typedOut { return accept(suggested) }
+        closeSuggestions()
+        open()
     }
 
     private func explain(_ error: Error) -> String {
@@ -208,7 +332,7 @@ struct SearchView: View {
                 Spacer()
                 Text("↩ Open")
                 Text("⌘↩ Show in Finder")
-                Text("⇥ Content or names")
+                Text(search.suggestions.isEmpty ? "⇥ Content or names" : "⇥ Complete")
             }
             .font(.caption).foregroundStyle(.secondary)
             .padding(.horizontal, 18)
@@ -216,9 +340,40 @@ struct SearchView: View {
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .background(.regularMaterial)
+        .overlay(alignment: .topLeading) { suggestionList.offset(x: 46, y: 58) }
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .onAppear { typing = true }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in typing = true }
+    }
+
+    @ViewBuilder private var suggestionList: some View {
+        if !search.suggestions.isEmpty {
+            ScrollViewReader { scroll in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(search.suggestions.enumerated()), id: \.offset) { index, suggestion in
+                            HStack {
+                                Text(suggestion.label)
+                                Spacer()
+                                Text(suggestion.detail).foregroundStyle(.secondary)
+                            }
+                            .lineLimit(1)
+                            .padding(.horizontal, 10)
+                            .frame(height: 26)
+                            .background(index == search.suggested ? Color.accentColor.opacity(0.22) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 5))
+                            .contentShape(Rectangle())
+                            .onTapGesture { search.accept(index) }
+                        }
+                    }
+                    .padding(5)
+                }
+                .onChange(of: search.suggested) { _, index in if let index { scroll.scrollTo(index) } }
+            }
+            .frame(width: 380, height: min(CGFloat(search.suggestions.count), 9) * 26 + 10)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .windowBackgroundColor)).shadow(radius: 8, y: 3))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor)))
+        }
     }
 
     private var results: some View {
