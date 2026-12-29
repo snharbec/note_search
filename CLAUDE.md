@@ -149,6 +149,8 @@ Code is written without embeddings; `import::add_missing_embeddings` fills them 
   Ollama or start a program must run in `web::blocking`.
 - `macos/` — quick search window (Swift, built by `macos/build.sh`, not part of the Cargo workspace);
   a client of `web/mod.rs`'s API. Its preview is the web page itself, as `/?embedded` (`startEmbedded`).
+- `linux/` — the same window for Linux (Python, GTK 4, layer-shell; installed by `linux/install.sh`);
+  keep the two in step. Tests: `python3 -m unittest discover linux`.
 - `lua/note_search/` — Neovim front-end; calls the compiled binary as a subprocess and parses its
   output. Not part of the Cargo workspace; edited/tested independently of `cargo test`.
 - `emacs/note-search.el` — Emacs front-end with the same features as the Lua plugin; keep the two

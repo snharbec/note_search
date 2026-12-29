@@ -1,0 +1,70 @@
+#!/usr/bin/python3
+"""The app around the search window: one instance, icon in the bar and autostart.
+Starting it again shows or hides the window, so that a key can be bound to it."""
+
+import locale
+import os
+import sys
+from ctypes import CDLL
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+# Has to be there before GTK loads libwayland.
+CDLL("libgtk4-layer-shell.so.0")
+
+import gi  # noqa: E402
+
+for name, version in (("Gtk", "4.0"), ("Gdk", "4.0"), ("Adw", "1"), ("Gtk4LayerShell", "1.0"),
+                      ("WebKit", "6.0"), ("Soup", "3.0")):
+    gi.require_version(name, version)
+
+from gi.repository import Adw, Gio, GLib  # noqa: E402
+
+APP_ID = "com.note_search.quick"
+AUTOSTART = Path(GLib.get_user_config_dir()) / "autostart" / f"{APP_ID}.desktop"
+
+
+class App(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.add_main_option("background", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
+                             "Start without showing the window", None)
+
+    def do_startup(self):
+        Adw.Application.do_startup(self)
+        # Not needed only to reach the running instance.
+        from quick_search import SearchWindow
+        from server import Server
+        from tray import Tray
+
+        server = Server(os.environ.get("NOTE_SEARCH_SERVER") or "http://localhost:3000")
+        self.window = SearchWindow(self, server)
+        self.tray = Tray("Note Search", "system-search-symbolic", self.window.toggle, [
+            ("Search", self.window.toggle, None),
+            ("Start at Login", self.toggle_login, AUTOSTART.exists),
+            (None, None, None),
+            ("Quit", self.quit, None),
+        ])
+        self.hold()
+
+    def do_command_line(self, command_line):
+        if not command_line.get_options_dict().contains("background"):
+            self.window.toggle()
+        return 0
+
+    def toggle_login(self):
+        if AUTOSTART.exists():
+            return AUTOSTART.unlink()
+        AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
+        program = os.path.abspath(__file__)
+        AUTOSTART.write_text("[Desktop Entry]\nType=Application\nName=Note Search\n"
+                             f'Exec="{program}" --background\n')
+
+
+if __name__ == "__main__":
+    try:
+        locale.setlocale(locale.LC_ALL, "")
+    except locale.Error:
+        pass  # dates are shown in the C locale
+    sys.exit(App().run(sys.argv))
