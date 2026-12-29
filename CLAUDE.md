@@ -148,7 +148,7 @@ Code is written without embeddings; `import::add_missing_embeddings` fills them 
   config's sources (`sources::save`) and must stay limited to local clients. Handlers that may reach
   Ollama or start a program must run in `web::blocking`.
 - `macos/` — quick search window (Swift, built by `macos/build.sh`, not part of the Cargo workspace);
-  a client of `web/mod.rs`'s `/api/find`, `/api/preview`, `/api/open`, `/api/edit` and `/api/reveal`.
+  a client of `web/mod.rs`'s API. Its preview is the web page itself, as `/?embedded` (`startEmbedded`).
 - `lua/note_search/` — Neovim front-end; calls the compiled binary as a subprocess and parses its
   output. Not part of the Cargo workspace; edited/tested independently of `cargo test`.
 - `emacs/note-search.el` — Emacs front-end with the same features as the Lua plugin; keep the two

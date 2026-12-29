@@ -68,10 +68,6 @@ struct Server {
         return (try? JSONDecoder().decode(Sources.self, from: data))?.sources.map(\.name) ?? []
     }
 
-    func picture(of match: Match) async -> NSImage? {
-        (try? await send(request("api/preview", ["filename": match.filename]))).flatMap(NSImage.init(data:))
-    }
-
     /// `action` is open, edit or reveal.
     func ask(to action: String, _ match: Match) async throws {
         var request = request("api/\(action)")
@@ -108,7 +104,6 @@ final class Search: ObservableObject {
     @Published var inNames = false { didSet { search() } }
     @Published private(set) var matches: [Match] = []
     @Published private(set) var selected = 0
-    @Published private(set) var picture: NSImage?
     @Published private(set) var message: String?
     @Published private(set) var busy = false
 
@@ -127,9 +122,13 @@ final class Search: ObservableObject {
     let server: Server
     var close: () -> Void = {}
     private var searching: Task<Void, Never>?
-    private var loading: Task<Void, Never>?
 
-    init(server: Server) { self.server = server }
+    let preview: Preview
+
+    init(server: Server) {
+        self.server = server
+        preview = Preview(server: server)
+    }
 
     var current: Match? { matches.indices.contains(selected) ? matches[selected] : nil }
 
@@ -260,13 +259,7 @@ final class Search: ObservableObject {
 
     func select(_ index: Int) {
         selected = max(0, min(index, matches.count - 1))
-        picture = nil
-        loading?.cancel()
-        guard let match = current, match.preview else { return }
-        loading = Task {
-            let image = await server.picture(of: match)
-            if !Task.isCancelled { picture = image }
-        }
+        preview.show(current, query: query)
     }
 
     func open() { ask { $0.isDocument ? "open" : "edit" } }
@@ -300,7 +293,7 @@ final class Search: ObservableObject {
 }
 
 struct SearchView: View {
-    static let size = NSSize(width: 860, height: 520)
+    static let size = NSSize(width: 980, height: 620)
     @ObservedObject var search: Search
     @FocusState private var typing: Bool
 
@@ -322,7 +315,7 @@ struct SearchView: View {
             HStack(spacing: 0) {
                 results
                 Divider()
-                preview
+                PreviewView(preview: search.preview)
             }
             Divider()
             HStack(spacing: 18) {
@@ -396,7 +389,7 @@ struct SearchView: View {
                 if search.matches.indices.contains(index) { scroll.scrollTo(search.matches[index].id) }
             }
         }
-        .frame(width: 500)
+        .frame(width: 430)
     }
 
     private func row(_ match: Match, selected: Bool) -> some View {
@@ -416,28 +409,5 @@ struct SearchView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(selected ? Color.accentColor.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 7))
         .contentShape(Rectangle())
-    }
-
-    private var preview: some View {
-        ScrollView {
-            if let match = search.current {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(match.filename).font(.caption).foregroundStyle(.secondary)
-                    if let picture = search.picture {
-                        Image(nsImage: picture).resizable().scaledToFit()
-                    }
-                    ForEach(Array(match.hits.enumerated()), id: \.offset) { _, hit in
-                        if let heading = hit.heading { Text(heading).font(.headline) }
-                        Text(search.marked(hit.content))
-                    }
-                    if match.hits.isEmpty, let start = match.start { Text(start) }
-                }
-                .font(.callout)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-            }
-        }
-        .id(search.current?.id)
-        .frame(maxWidth: .infinity)
     }
 }
