@@ -1,0 +1,288 @@
+// The search window: a field, the results and a preview of the selected one.
+// Searching and opening files is done by `note_search web`.
+
+import AppKit
+import SwiftUI
+
+struct Hit: Decodable {
+    struct Line: Decodable {
+        let line: Int
+        let text: String
+    }
+    let line: Int
+    let heading: String?
+    let text: String
+    let lines: [Line]?
+    var content: String { lines.map { $0.map(\.text).joined(separator: "\n") } ?? text }
+}
+
+struct Match: Decodable, Identifiable {
+    let filename: String
+    let title: String
+    let type: String?
+    let source: String
+    let updated: Double?
+    let preview: Bool
+    let start: String?
+    let hits: [Hit]
+    var id: String { filename }
+
+    /// Documents and images open in their own program, everything else in Emacs.
+    var isDocument: Bool {
+        ["pdf", "docx", "doc", "xlsx", "xlsm", "xls", "ods", "jpg", "jpeg", "png", "tif", "tiff", "heic",
+         "webp", "eml", "msg"]
+            .contains((filename as NSString).pathExtension.lowercased())
+    }
+}
+
+struct Found: Decodable {
+    let matches: [Match]
+}
+
+struct Failure: LocalizedError {
+    let errorDescription: String?
+}
+
+/// The JSON API of `note_search web`.
+struct Server {
+    let url: URL
+
+    func find(_ query: String, inNames: Bool) async throws -> [Match] {
+        let query = ["mode": inNames ? "files" : "content", "q": query]
+        return try JSONDecoder().decode(Found.self, from: await send(request("api/find", query))).matches
+    }
+
+    func picture(of match: Match) async -> NSImage? {
+        (try? await send(request("api/preview", ["filename": match.filename]))).flatMap(NSImage.init(data:))
+    }
+
+    /// `action` is open, edit or reveal.
+    func ask(to action: String, _ match: Match) async throws {
+        var request = request("api/\(action)")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "filename": match.filename, "line": match.hits.first?.line ?? 1,
+        ])
+        _ = try await send(request)
+    }
+
+    func request(_ path: String, _ query: [String: String] = [:]) -> URLRequest {
+        var parts = URLComponents(url: url.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty {
+            parts.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+            // A plus sign would arrive as a space.
+            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
+        return URLRequest(url: parts.url!, timeoutInterval: 20)
+    }
+
+    private func send(_ request: URLRequest) async throws -> Data {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let status = (response as? HTTPURLResponse)?.statusCode, 200..<300 ~= status else {
+            throw Failure(errorDescription: String(decoding: data.prefix(300), as: UTF8.self))
+        }
+        return data
+    }
+}
+
+@MainActor
+final class Search: ObservableObject {
+    @Published var query = "" { didSet { if query != oldValue { search() } } }
+    @Published var inNames = false { didSet { search() } }
+    @Published private(set) var matches: [Match] = []
+    @Published private(set) var selected = 0
+    @Published private(set) var picture: NSImage?
+    @Published private(set) var message: String?
+    @Published private(set) var busy = false
+
+    let server: Server
+    var close: () -> Void = {}
+    private var searching: Task<Void, Never>?
+    private var loading: Task<Void, Never>?
+
+    init(server: Server) { self.server = server }
+
+    var current: Match? { matches.indices.contains(selected) ? matches[selected] : nil }
+
+    private func search() {
+        searching?.cancel()
+        let (query, inNames) = (query.trimmingCharacters(in: .whitespaces), inNames)
+        guard !query.isEmpty else { return show([], nil) }
+        busy = true
+        searching = Task {
+            do {
+                // Wait for the next key.
+                try await Task.sleep(for: .milliseconds(150))
+                let found = try await server.find(query, inNames: inNames)
+                if !Task.isCancelled { show(found, found.isEmpty ? "Nothing found" : nil) }
+            } catch {
+                if !Task.isCancelled { show([], explain(error)) }
+            }
+        }
+    }
+
+    private func explain(_ error: Error) -> String {
+        (error as? URLError)?.code == .cannotConnectToHost
+            ? "note_search is not running at \(server.url.absoluteString)" : error.localizedDescription
+    }
+
+    private func show(_ found: [Match], _ text: String?) {
+        busy = false
+        matches = found
+        message = text
+        select(0)
+    }
+
+    func select(_ index: Int) {
+        selected = max(0, min(index, matches.count - 1))
+        picture = nil
+        loading?.cancel()
+        guard let match = current, match.preview else { return }
+        loading = Task {
+            let image = await server.picture(of: match)
+            if !Task.isCancelled { picture = image }
+        }
+    }
+
+    func open() { ask { $0.isDocument ? "open" : "edit" } }
+    func reveal() { ask { _ in "reveal" } }
+
+    private func ask(to action: @escaping (Match) -> String) {
+        Task {
+            // Not a result of the previous search.
+            await searching?.value
+            guard let match = current else { return }
+            do {
+                try await server.ask(to: action(match), match)
+                close()
+            } catch { message = explain(error) }
+        }
+    }
+
+    /// `text` with the typed words in bold; filters are no words.
+    func marked(_ text: String) -> AttributedString {
+        var result = AttributedString(text)
+        for word in query.split(separator: " ") where word.count > 1 && !word.contains(where: { "#@:[".contains($0) }) {
+            var rest = result.startIndex..<result.endIndex
+            while let found = result[rest].range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) {
+                result[found].inlinePresentationIntent = .stronglyEmphasized
+                result[found].foregroundColor = .accentColor
+                rest = found.upperBound..<result.endIndex
+            }
+        }
+        return result
+    }
+}
+
+struct SearchView: View {
+    static let size = NSSize(width: 860, height: 520)
+    @ObservedObject var search: Search
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField(search.inNames ? "Search file names" : "Search notes", text: $search.query)
+                    .textFieldStyle(.plain)
+                    .focused($typing)
+                if search.busy { ProgressView().controlSize(.small) }
+                Text(search.inNames ? "Names" : "Content")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            .font(.system(size: 24, weight: .light))
+            .padding(.horizontal, 18)
+            .frame(height: 62)
+            Divider()
+            HStack(spacing: 0) {
+                results
+                Divider()
+                preview
+            }
+            Divider()
+            HStack(spacing: 18) {
+                if let message = search.message, !search.matches.isEmpty {
+                    Text(message).foregroundStyle(.red).lineLimit(1)
+                }
+                Spacer()
+                Text("↩ Open")
+                Text("⌘↩ Show in Finder")
+                Text("⇥ Content or names")
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            .padding(.horizontal, 18)
+            .frame(height: 30)
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
+        .background(.regularMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .onAppear { typing = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in typing = true }
+    }
+
+    private var results: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    if search.matches.isEmpty {
+                        Text(search.message ?? "Words, #tag, @note, in:jira, modified:<7d")
+                            .foregroundStyle(.secondary).padding(.top, 40)
+                    }
+                    ForEach(Array(search.matches.enumerated()), id: \.element.id) { index, match in
+                        row(match, selected: index == search.selected)
+                            .onTapGesture(count: 2) { search.select(index); search.open() }
+                            .simultaneousGesture(TapGesture().onEnded { search.select(index) })
+                    }
+                }
+                .padding(8)
+            }
+            .onChange(of: search.selected) { _, index in
+                if search.matches.indices.contains(index) { scroll.scrollTo(search.matches[index].id) }
+            }
+        }
+        .frame(width: 500)
+    }
+
+    private func row(_ match: Match, selected: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(search.marked(match.title)).fontWeight(.medium)
+                Spacer()
+                Text(match.updated.map { Date(timeIntervalSince1970: $0).formatted(date: .numeric, time: .omitted) } ?? "")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text(match.hits.first.map { search.marked($0.content.split(whereSeparator: \.isWhitespace).joined(separator: " ")) }
+                ?? AttributedString(match.filename))
+                .font(.callout).foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(selected ? Color.accentColor.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .contentShape(Rectangle())
+    }
+
+    private var preview: some View {
+        ScrollView {
+            if let match = search.current {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(match.filename).font(.caption).foregroundStyle(.secondary)
+                    if let picture = search.picture {
+                        Image(nsImage: picture).resizable().scaledToFit()
+                    }
+                    ForEach(Array(match.hits.enumerated()), id: \.offset) { _, hit in
+                        if let heading = hit.heading { Text(heading).font(.headline) }
+                        Text(search.marked(hit.content))
+                    }
+                    if match.hits.isEmpty, let start = match.start { Text(start) }
+                }
+                .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+            }
+        }
+        .id(search.current?.id)
+        .frame(maxWidth: .infinity)
+    }
+}

@@ -1,0 +1,125 @@
+// The app around the search window: shortcut, menu bar icon and keys.
+
+import AppKit
+import Carbon.HIToolbox
+import ServiceManagement
+import SwiftUI
+
+final class Panel: NSPanel {
+    // Borderless windows don't take keys otherwise.
+    override var canBecomeKey: Bool { true }
+}
+
+@MainActor
+final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+    let search = Search(server: Server(
+        url: UserDefaults.standard.string(forKey: "server").flatMap(URL.init) ?? URL(string: "http://localhost:3000")!))
+    let panel = Panel(contentRect: NSRect(origin: .zero, size: SearchView.size),
+                      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    let icon = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    let login = NSMenuItem(title: "Start at Login", action: #selector(toggleLogin), keyEquivalent: "")
+    var shortcut: EventHotKeyRef?
+
+    func applicationDidFinishLaunching(_: Notification) {
+        panel.contentView = NSHostingView(rootView: SearchView(search: search))
+        panel.level = .floating
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.delegate = self
+        search.close = { [panel] in panel.orderOut(nil) }
+
+        let registered = registerShortcut()
+        let menu = NSMenu()
+        menu.addItem(withTitle: registered ? "Search  ⌃⌥Space" : "Search (⌃⌥Space is taken)",
+                     action: #selector(toggle), keyEquivalent: "")
+        menu.addItem(login)
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+        menu.delegate = self
+        icon.button?.image = NSImage(systemSymbolName: "doc.text.magnifyingglass", accessibilityDescription: "Note Search")
+        icon.menu = menu
+
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            MainActor.assumeIsolated { self?.handle(event) ?? false } ? nil : event
+        }
+    }
+
+    /// Opening the app again shows the window.
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+        show()
+        return false
+    }
+
+    /// Whether `event` was a key of the search window.
+    func handle(_ event: NSEvent) -> Bool {
+        guard panel.isKeyWindow else { return false }
+        // Return, Escape and the arrows belong to an input method while it composes.
+        if (panel.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
+        let command = event.modifierFlags.contains(.command)
+        switch Int(event.keyCode) {
+        case kVK_Escape: panel.orderOut(nil)
+        case kVK_DownArrow: search.select(search.selected + 1)
+        case kVK_UpArrow: search.select(search.selected - 1)
+        case kVK_Tab: search.inNames.toggle()
+        case kVK_Return, kVK_ANSI_KeypadEnter: command ? search.reveal() : search.open()
+        default:
+            // An app without a main menu has no editing shortcuts.
+            let actions = ["a": #selector(NSText.selectAll), "c": #selector(NSText.copy(_:)),
+                           "v": #selector(NSText.paste), "x": #selector(NSText.cut),
+                           "z": Selector(("undo:"))]
+            guard command, let action = actions[event.charactersIgnoringModifiers ?? ""] else { return false }
+            return NSApp.sendAction(action, to: nil, from: self)
+        }
+        return true
+    }
+
+    @objc func toggle() { panel.isVisible ? panel.orderOut(nil) : show() }
+
+    func show() {
+        // On the screen with the pointer, a little above the middle.
+        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        if let area = screen?.visibleFrame {
+            panel.setFrameOrigin(NSPoint(x: area.midX - panel.frame.width / 2,
+                                         y: area.midY - panel.frame.height / 2 + area.height * 0.08))
+        }
+        panel.makeKeyAndOrderFront(nil)
+        // Typing replaces the last search.
+        DispatchQueue.main.async { NSApp.sendAction(#selector(NSText.selectAll), to: nil, from: nil) }
+    }
+
+    func windowDidResignKey(_: Notification) { panel.orderOut(nil) }
+
+    func menuWillOpen(_: NSMenu) { login.state = SMAppService.mainApp.status == .enabled ? .on : .off }
+
+    @objc func toggleLogin() {
+        do {
+            if SMAppService.mainApp.status == .enabled {
+                try SMAppService.mainApp.unregister()
+            } else {
+                try SMAppService.mainApp.register()
+            }
+        } catch { NSAlert(error: error).runModal() }
+    }
+
+    /// Control-Option-Space. This way needs no permission to watch the keyboard.
+    func registerShortcut() -> Bool {
+        var pressed = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, app in
+            MainActor.assumeIsolated { Unmanaged<App>.fromOpaque(app!).takeUnretainedValue().toggle() }
+            return noErr
+        }, 1, &pressed, Unmanaged.passUnretained(self).toOpaque(), nil)
+        return RegisterEventHotKey(UInt32(kVK_Space), UInt32(controlKey | optionKey),
+                                   EventHotKeyID(signature: 0x4E53_5243, id: 1),
+                                   GetApplicationEventTarget(), 0, &shortcut) == noErr
+    }
+}
+
+MainActor.assumeIsolated {
+    let delegate = App()
+    NSApplication.shared.delegate = delegate
+    NSApplication.shared.setActivationPolicy(.accessory)
+    // Runs until the app quits; the application doesn't keep its delegate.
+    withExtendedLifetime(delegate) { NSApplication.shared.run() }
+}

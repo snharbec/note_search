@@ -138,6 +138,7 @@ pub async fn start_server(
         .route("/api/start", get(start_handler))
         .route("/api/preview", get(preview::handler))
         .route("/api/reveal", axum::routing::post(reveal::handler))
+        .route("/api/open", axum::routing::post(reveal::open_handler))
         .route("/api/edit", axum::routing::post(reveal::edit_handler))
         .route("/api/tags", get(tags_handler))
         .route("/api/links", get(links_handler))

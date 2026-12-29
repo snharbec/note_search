@@ -1,8 +1,9 @@
-//! Opens files on the computer the server runs on: in the file manager or Emacs.
+//! Opens files on the computer the server runs on: in the file manager, their
+//! own program or Emacs.
 
 use super::{preferences::is_local, preview};
 use crate::database_service::DatabaseService;
-use crate::document_parser::find_program;
+use crate::document_parser::{find_program, is_document};
 use crate::sources::filter_sql;
 use axum::{
     extract::{ConnectInfo, State},
@@ -36,6 +37,29 @@ pub async fn handler(
         let status = command(&path).status().map_err(|e| failed(e.to_string()))?;
         if !status.success() {
             return Err(failed("The folder could not be opened".to_string()));
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Opens a document or image in its own program. Other files are refused, as
+/// opening a script could run it.
+pub async fn open_handler(
+    State(db): State<Arc<DatabaseService>>,
+    ConnectInfo(client): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(file): Json<File>,
+) -> Result<StatusCode, Failure> {
+    open(db, client, headers, move |db| {
+        let path = locate(db, &file.filename, false)?;
+        if !is_document(&path) {
+            return Err((StatusCode::BAD_REQUEST, "Not a document or image".to_string()));
+        }
+        let program = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        let status = Command::new(program).arg(&path).status().map_err(|e| failed(e.to_string()))?;
+        if !status.success() {
+            return Err(failed("The file could not be opened".to_string()));
         }
         Ok(())
     })

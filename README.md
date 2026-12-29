@@ -776,6 +776,28 @@ Node interactions:
   back into the force layout.
 - Scroll/pinch to zoom, drag empty canvas to pan.
 
+### Quick Search Window (macOS)
+
+`macos/` has a small app that searches from anywhere, like Alfred. It asks `note_search web`, which must be running on the same Mac. Build it with Xcode's command line tools and start it:
+
+```bash
+macos/build.sh
+cp -R "target/Note Search.app" /Applications/
+open -a "Note Search"
+```
+
+`⌃⌥Space` shows and hides the window, as does the icon in the menu bar, which also has "Start at Login". The search understands the same filters as the web page.
+
+| Key | Action |
+| --- | --- |
+| `↑` `↓` | select a result |
+| `↩` | open: notes and source code in Emacs, documents, images and mails in their own program |
+| `⌘↩` | show the file, or the document a note was converted from, in Finder |
+| `⇥` | search content or file names |
+| `Esc` | hide the window |
+
+If the server is not at `http://localhost:3000`: `defaults write com.note_search.quick server http://localhost:8080`, then restart the app.
+
 ### Environment Variables
 
 You can set default values using environment variables:
