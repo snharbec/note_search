@@ -74,9 +74,10 @@ def label(text="", *classes, **properties):
 
 
 class SearchWindow(Gtk.ApplicationWindow):
-    def __init__(self, app, server):
+    def __init__(self, app, server, edit_sources):
         super().__init__(application=app, title="Note Search", css_classes=["quick-search"], decorated=False)
         self._server = server
+        self._edit_sources = edit_sources
         self._matches = []
         self._selected = 0
         self._message = None
@@ -116,9 +117,12 @@ class SearchWindow(Gtk.ApplicationWindow):
         self._field.connect("preedit-changed", lambda _, text: setattr(self, "_composing", bool(text)))
         self._spinner = Gtk.Spinner()
         self._mode = label("", "mode", "dim-label")
+        sources = Gtk.Button(icon_name="emblem-system-symbolic", tooltip_text="Data sources (Ctrl+,)",
+                             valign=Gtk.Align.CENTER, can_focus=False, css_classes=["flat"])
+        sources.connect("clicked", lambda _: self._edit_sources())
         top = Gtk.Box(spacing=12, margin_start=18, margin_end=18, height_request=62)
         for child in (Gtk.Image(icon_name="system-search-symbolic", pixel_size=22, css_classes=["dim-label"]),
-                      self._field, self._spinner, self._mode):
+                      self._field, self._spinner, self._mode, sources):
             top.append(child)
 
         self._list = Gtk.ListBox(can_focus=False, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
@@ -241,6 +245,8 @@ class SearchWindow(Gtk.ApplicationWindow):
             self._open(reveal=True) if control else self._enter()
         elif key == Gdk.KEY_Left and state & Gdk.ModifierType.ALT_MASK and self._preview.followed:
             self._preview.go_back()
+        elif key == Gdk.KEY_comma and control:
+            self._edit_sources()
         else:
             return False
         return True
