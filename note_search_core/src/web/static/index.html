@@ -474,6 +474,9 @@
       .body mark.current {
         background: #f97316;
       }
+      .body :is(h1, h2, h3, h4, h5, h6, [id], [name]) {
+        scroll-margin-top: 60px;
+      }
       .body a.missing {
         color: var(--ns-text-muted);
         text-decoration: line-through;
@@ -3055,7 +3058,7 @@
       }
 
       // ---------- Note view ----------
-      async function openNote(filename, line) {
+      async function openNote(filename, line, section) {
         setStatus("Loading…", true);
         const content = $("#content");
         try {
@@ -3063,6 +3066,7 @@
           const res = await fetch(url).then((r) => r.json());
           renderNote(content, res, line);
           navigateTo({ view: "note", filename, line });
+          if (section) goToSection(content, section);
         } catch (e) {
           renderError(content, "Could not load note", e);
         } finally {
@@ -3090,13 +3094,35 @@
         ],
       });
 
-      // Links in the text of `filename` to other files show those with `show`.
-      // Web addresses and places in the same text are left to the browser.
+      // Scrolls to the heading that `#section` of a link names, as its text or
+      // in the form of a web address (`my-goals`, `my-goals-1` for the second).
+      function goToSection(root, section) {
+        const plain = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+        const wanted = plain(section.split("#").pop());
+        const seen = {};
+        const heading = [...root.querySelectorAll(".body :is(h1, h2, h3, h4, h5, h6)")].find((h) => {
+          const name = plain(h.textContent);
+          const earlier = (seen[name] = (seen[name] ?? -1) + 1);
+          return name === wanted || (earlier && name + earlier === wanted);
+        });
+        const place = heading || [...root.querySelectorAll(".body [id], .body [name]")]
+          .find((e) => [e.id, e.getAttribute("name")].includes(section));
+        if (!wanted || !place) return false;
+        place.scrollIntoView({ block: "start" });
+        // The picture above the text moves it when it arrives.
+        const picture = root.querySelector("img.note-preview");
+        if (picture && !picture.complete)
+          picture.addEventListener("load", () => place.scrollIntoView({ block: "start" }), { once: true });
+        return true;
+      }
+
+      // Links in the text of `filename` to other files show those with `show`,
+      // which gets the file and the section. Web addresses are left to the browser.
       function followLinks(body, filename, show) {
         body.addEventListener("click", async (e) => {
           const a = e.target.closest("a[href]");
           const href = a?.getAttribute("href");
-          if (!a || e.metaKey || e.ctrlKey || (!a.dataset.note && /^(#|\/\/|[a-z][a-z0-9+.-]*:)/i.test(href))) return;
+          if (!a || e.metaKey || e.ctrlKey || (!a.dataset.note && /^(#$|\/\/|[a-z][a-z0-9+.-]*:)/i.test(href))) return;
           e.preventDefault();
           let link = a.dataset.note || href;
           try {
@@ -3104,14 +3130,22 @@
           } catch {
             // Not encoded.
           }
+          const section = link.split("#").slice(1).join("#");
+          const missing = (reason) => {
+            a.classList.add("missing");
+            a.title = reason;
+          };
+          if (link.startsWith("#")) {
+            if (!goToSection(body.parentNode, section)) missing(`There is no section “${section}”`);
+            return;
+          }
           const response = await fetch(`/api/link?${new URLSearchParams({ from: filename, link })}`);
-          if (response.ok) return show((await response.json()).filename);
-          a.classList.add("missing");
-          a.title = await response.text();
+          if (response.ok) show((await response.json()).filename, section);
+          else missing(await response.text());
         });
       }
 
-      function buildNoteBody(res, show = openNote) {
+      function buildNoteBody(res, show = (filename, section) => openNote(filename, null, section)) {
         const body = el("div", { class: "body" });
         followLinks(body, res.filename, show);
         if (res.type === "code") {
@@ -4026,9 +4060,10 @@
           window.webkit?.messageHandlers.followed.postMessage(before.length ? args[0].filename : null);
           await showPreview(pane, ...args);
         };
-        pane.show = (filename) => {
+        pane.show = async (filename, section) => {
           before.push([shown, scrollY]);
-          return show([{ filename, title: filename.split("/").pop().replace(/\.md$/, ""), hits: [] }, null]);
+          await show([{ filename, title: filename.split("/").pop().replace(/\.md$/, ""), hits: [] }, null]);
+          if (section) goToSection(pane, section);
         };
         window.goBack = async () => {
           const last = before.pop();
