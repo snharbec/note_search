@@ -794,6 +794,7 @@ open -a "Note Search"
 | `↩` | open: notes and source code in Emacs, documents, images and mails in their own program |
 | `⌘↩` | show the file, or the document a note was converted from, in Finder |
 | `⇥` | complete the filter at the cursor; otherwise switch between content and file names |
+| `⌘←` | back, after following a link to another note in the preview |
 | `Esc` | close the suggestions, then the window |
 
 If the server is not at `http://localhost:3000`: `defaults write com.note_search.quick server http://localhost:8080`, then restart the app.

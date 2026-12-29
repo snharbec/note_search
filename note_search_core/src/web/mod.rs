@@ -1,6 +1,7 @@
 mod assets;
 mod find;
 mod preferences;
+mod links;
 mod preview;
 mod reveal;
 
@@ -142,6 +143,7 @@ pub async fn start_server(
         .route("/api/edit", axum::routing::post(reveal::edit_handler))
         .route("/api/tags", get(tags_handler))
         .route("/api/links", get(links_handler))
+        .route("/api/link", get(links::handler))
         .route("/api/attributes", get(attributes_handler))
         .route("/api/attribute-values", get(attribute_values_handler))
         .route("/api/graph", get(graph_handler))
