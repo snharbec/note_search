@@ -75,6 +75,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         case kVK_UpArrow: search.select(search.selected - 1)
         case kVK_Tab: if !search.tab() { NSSound.beep() }
         case kVK_Return, kVK_ANSI_KeypadEnter: command ? search.reveal() : search.enter()
+        case kVK_LeftArrow where command && search.preview.followed != nil: search.preview.goBack()
         default:
             // An app without a main menu has no editing shortcuts.
             let actions = ["a": #selector(NSText.selectAll), "c": #selector(NSText.copy(_:)),

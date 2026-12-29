@@ -28,7 +28,7 @@ struct Match: Decodable, Identifiable {
     var id: String { filename }
 
     /// Documents and images open in their own program, everything else in Emacs.
-    var isDocument: Bool {
+    static func isDocument(_ filename: String) -> Bool {
         ["pdf", "docx", "doc", "xlsx", "xlsm", "xls", "ods", "jpg", "jpeg", "png", "tif", "tiff", "heic",
          "webp", "eml", "msg"]
             .contains((filename as NSString).pathExtension.lowercased())
@@ -69,13 +69,11 @@ struct Server {
     }
 
     /// `action` is open, edit or reveal.
-    func ask(to action: String, _ match: Match) async throws {
+    func ask(to action: String, _ filename: String, line: Int) async throws {
         var request = request("api/\(action)")
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "filename": match.filename, "line": match.hits.first?.line ?? 1,
-        ])
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["filename": filename, "line": line])
         _ = try await send(request)
     }
 
@@ -262,16 +260,18 @@ final class Search: ObservableObject {
         preview.show(current, query: query)
     }
 
-    func open() { ask { $0.isDocument ? "open" : "edit" } }
+    func open() { ask { Match.isDocument($0) ? "open" : "edit" } }
     func reveal() { ask { _ in "reveal" } }
 
-    private func ask(to action: @escaping (Match) -> String) {
+    private func ask(to action: @escaping (String) -> String) {
         Task {
             // Not a result of the previous search.
             await searching?.value
             guard let match = current else { return }
+            let file = preview.followed ?? match.filename
+            let line = preview.followed == nil ? match.hits.first?.line ?? 1 : 1
             do {
-                try await server.ask(to: action(match), match)
+                try await server.ask(to: action(file), file, line: line)
                 close()
             } catch { message = explain(error) }
         }

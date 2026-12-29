@@ -5,8 +5,10 @@ import SwiftUI
 import WebKit
 
 @MainActor
-final class Preview: NSObject, WKNavigationDelegate {
+final class Preview: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     let web = WKWebView()
+    /// The file that a link in the preview led to, if that is shown.
+    private(set) var followed: String?
     private let page: URLRequest
     private var isLoaded = false
     private var wanted: (match: Match?, query: String) = (nil, "")
@@ -15,6 +17,7 @@ final class Preview: NSObject, WKNavigationDelegate {
         page = server.request("", ["embedded": ""])
         super.init()
         web.navigationDelegate = self
+        web.configuration.userContentController.add(self, name: "followed")
         // The window's background shows through.
         web.setValue(false, forKey: "drawsBackground")
         load()
@@ -27,6 +30,7 @@ final class Preview: NSObject, WKNavigationDelegate {
 
     func show(_ match: Match?, query: String) {
         wanted = (match, query)
+        followed = nil
         guard isLoaded else { return }
         var file: Any = NSNull(), section: Any = NSNull()
         if let match {
@@ -41,6 +45,12 @@ final class Preview: NSObject, WKNavigationDelegate {
                                 in: nil, in: .page)
     }
 
+    func goBack() { web.evaluateJavaScript("goBack(); null") }
+
+    func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
+        followed = message.body as? String
+    }
+
     func webView(_: WKWebView, didFinish _: WKNavigation!) {
         isLoaded = true
         show(wanted.match, query: wanted.query)
@@ -51,7 +61,7 @@ final class Preview: NSObject, WKNavigationDelegate {
         load()
     }
 
-    /// Links open in the browser; those to other notes lead nowhere here.
+    /// Web links open in the browser. The page itself shows other notes.
     func webView(_: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard action.navigationType == .linkActivated else { return .allow }
         if let url = action.request.url, ["http", "https", "mailto"].contains(url.scheme), url.host != page.url?.host {

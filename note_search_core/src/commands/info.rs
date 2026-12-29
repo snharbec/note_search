@@ -77,7 +77,7 @@ fn print_note_info(db: &DatabaseService, db_path: &Path, info: NoteInfo) {
         .unwrap_or_default();
     let conn = db.connect().ok();
     print_list(links.iter().map(|link| {
-        match conn.as_ref().and_then(|c| resolve_link(c, link)) {
+        match conn.as_ref().and_then(|c| resolve_link(c, link, &[])) {
             Some(file) => format!("- {} -> {}", link, file),
             None => format!("- {}", link),
         }
@@ -126,15 +126,19 @@ fn attribute_text(value: &Value) -> Option<String> {
 }
 
 /// The note a link name points to: file name or alias, ignoring case and
-/// `_` vs space; the shortest path wins.
-fn resolve_link(conn: &Connection, link: &str) -> Option<String> {
+/// `_` vs space; the shortest path wins. Limited to `sources` (empty = all).
+pub(crate) fn resolve_link(conn: &Connection, link: &str, sources: &[String]) -> Option<String> {
     let name = normalize_name(link.trim_end_matches(".md"));
     conn.query_row(
-        "SELECT filename FROM markdown_data \
-         WHERE LOWER(REPLACE(filename, '_', ' ')) = ?1 || '.md' \
-            OR substr(LOWER(REPLACE(filename, '_', ' ')), -(length(?1) + 4)) = '/' || ?1 || '.md' \
-            OR filename IN (SELECT filename FROM note_aliases WHERE LOWER(REPLACE(alias, '_', ' ')) = ?1) \
-         ORDER BY length(filename) LIMIT 1",
+        &format!(
+            "SELECT filename FROM markdown_data \
+             WHERE (LOWER(REPLACE(filename, '_', ' ')) = ?1 || '.md' \
+                OR substr(LOWER(REPLACE(filename, '_', ' ')), -(length(?1) + 4)) = '/' || ?1 || '.md' \
+                OR filename IN (SELECT filename FROM note_aliases WHERE LOWER(REPLACE(alias, '_', ' ')) = ?1)) \
+               AND {} \
+             ORDER BY length(filename) LIMIT 1",
+            crate::sources::filter_sql("filename", sources)
+        ),
         [name],
         |row| row.get(0),
     )
@@ -284,9 +288,9 @@ mod tests {
         let conn = DatabaseService::new(db_path.to_str().unwrap()).connect()?;
 
         for link in ["Harald Stürmer", "harald_stürmer.md", "hs"] {
-            assert_eq!(resolve_link(&conn, link).as_deref(), Some("person/harald_stürmer.md"), "{}", link);
+            assert_eq!(resolve_link(&conn, link, &[]).as_deref(), Some("person/harald_stürmer.md"), "{}", link);
         }
-        assert_eq!(resolve_link(&conn, "stürmer"), None);
+        assert_eq!(resolve_link(&conn, "stürmer", &[]), None);
 
         assert_eq!(attribute_text(&serde_json::json!(["a", null, "b"])).as_deref(), Some("a, b"));
         assert_eq!(attribute_text(&serde_json::json!(null)), None);

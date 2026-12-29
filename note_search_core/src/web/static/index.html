@@ -474,6 +474,30 @@
       .body mark.current {
         background: #f97316;
       }
+      .body a.missing {
+        color: var(--ns-text-muted);
+        text-decoration: line-through;
+      }
+      .followed {
+        display: none;
+      }
+      :root[data-embedded] .followed {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        position: sticky;
+        top: 0;
+        padding: 8px 16px;
+        border-bottom: 1px solid var(--ns-border);
+        background: var(--ns-surface);
+        font-size: 13px;
+      }
+      .followed button {
+        width: auto;
+        margin: 0;
+        padding: 2px 10px;
+        font-size: 13px;
+      }
       :root[data-embedded],
       :root[data-embedded] body {
         background: transparent;
@@ -2536,7 +2560,7 @@
         }
         if (pane.current !== current) return;
 
-        const text = buildNoteBody(res);
+        const text = buildNoteBody(res, pane.show);
         const marks = pattern ? markWords(text, pattern) : [];
         const code = text.querySelector(".plain-text");
         const lineOf = (node) => {
@@ -3046,8 +3070,50 @@
         }
       }
 
-      function buildNoteBody(res) {
+      // [[note]], [[note#section]] and [[note|text]].
+      marked.use({
+        extensions: [
+          {
+            name: "noteLink",
+            level: "inline",
+            start: (text) => text.indexOf("[["),
+            tokenizer(text) {
+              const found = text.match(/^\[\[([^\[\]|\n]+)(?:\|([^\[\]\n]+))?\]\]/);
+              if (found)
+                return { type: "noteLink", raw: found[0], link: found[1].trim(), text: found[2] || found[1] };
+            },
+            renderer({ link, text }) {
+              const a = el("a", { href: encodeURI(link), "data-note": link, text });
+              return a.outerHTML;
+            },
+          },
+        ],
+      });
+
+      // Links in the text of `filename` to other files show those with `show`.
+      // Web addresses and places in the same text are left to the browser.
+      function followLinks(body, filename, show) {
+        body.addEventListener("click", async (e) => {
+          const a = e.target.closest("a[href]");
+          const href = a?.getAttribute("href");
+          if (!a || e.metaKey || e.ctrlKey || (!a.dataset.note && /^(#|\/\/|[a-z][a-z0-9+.-]*:)/i.test(href))) return;
+          e.preventDefault();
+          let link = a.dataset.note || href;
+          try {
+            if (!a.dataset.note) link = decodeURIComponent(href);
+          } catch {
+            // Not encoded.
+          }
+          const response = await fetch(`/api/link?${new URLSearchParams({ from: filename, link })}`);
+          if (response.ok) return show((await response.json()).filename);
+          a.classList.add("missing");
+          a.title = await response.text();
+        });
+      }
+
+      function buildNoteBody(res, show = openNote) {
         const body = el("div", { class: "body" });
+        followLinks(body, res.filename, show);
         if (res.type === "code") {
           body.appendChild(el("div", { class: "plain-text", text: res.content || "" }));
           return body;
@@ -3939,11 +4005,39 @@
         document.body.replaceChildren(pane);
         loadAutocompleteData(); // to tell filters from words
         matchMedia("(prefers-color-scheme: dark)").addEventListener("change", initTheme);
-        window.showFile = (match, query, hit) => {
+        const title = el("strong");
+        const back = el("button", { text: "‹ Back", title: "⌘←", onclick: () => window.goBack() });
+        const bar = el("div", { class: "followed" }, back, title);
+        // The files from which links were followed, with their places.
+        let before = [];
+        let shown = null;
+        const show = async (args) => {
+          shown = args;
           pane.current = null;
-          if (!match) return clear(pane);
+          bar.remove();
+          if (!args[0]) return clear(pane);
           scrollTo(0, 0);
-          return showPreview(pane, match, wordPattern(query), hit);
+          if (before.length) {
+            title.textContent = args[0].title;
+            document.body.prepend(bar);
+          }
+          // Return and the like are for the file that is shown.
+          window.webkit?.messageHandlers.followed.postMessage(before.length ? args[0].filename : null);
+          await showPreview(pane, ...args);
+        };
+        pane.show = (filename) => {
+          before.push([shown, scrollY]);
+          return show([{ filename, title: filename.split("/").pop().replace(/\.md$/, ""), hits: [] }, null]);
+        };
+        window.goBack = async () => {
+          const last = before.pop();
+          if (!last) return;
+          await show(last[0]);
+          scrollTo(0, last[1]);
+        };
+        window.showFile = (match, query, hit) => {
+          before = [];
+          return show([match, wordPattern(query), hit]);
         };
       }
 
