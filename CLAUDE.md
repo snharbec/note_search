@@ -147,6 +147,8 @@ Code is written without embeddings; `import::add_missing_embeddings` fills them 
   `note-search-open-note`; `web/preview.rs` renders first pages; `web/assets.rs` serves the built-in libraries and fonts (the page must not load any from elsewhere; a test checks it); `web/preferences.rs` edits the
   config's sources (`sources::save`) and must stay limited to local clients. Handlers that may reach
   Ollama or start a program must run in `web::blocking`.
+- `macos/` — quick search window (Swift, built by `macos/build.sh`, not part of the Cargo workspace);
+  a client of `web/mod.rs`'s `/api/find`, `/api/preview`, `/api/open`, `/api/edit` and `/api/reveal`.
 - `lua/note_search/` — Neovim front-end; calls the compiled binary as a subprocess and parses its
   output. Not part of the Cargo workspace; edited/tested independently of `cargo test`.
 - `emacs/note-search.el` — Emacs front-end with the same features as the Lua plugin; keep the two
