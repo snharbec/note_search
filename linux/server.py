@@ -20,9 +20,14 @@ class Server:
 
     def ask(self, action, filename, line, done):
         """`action` is open, edit or reveal."""
-        message = Soup.Message.new("POST", self.address(f"api/{action}"))
-        body = json.dumps({"filename": filename, "line": line}).encode()
-        message.set_request_body_from_bytes("application/json", GLib.Bytes.new(body))
+        self._send_json("POST", f"api/{action}", {"filename": filename, "line": line}, done)
+
+    def put(self, path, content, done):
+        self._send_json("PUT", path, content, done)
+
+    def _send_json(self, method, path, content, done):
+        message = Soup.Message.new(method, self.address(path))
+        message.set_request_body_from_bytes("application/json", GLib.Bytes.new(json.dumps(content).encode()))
         self._send(message, done, None)
 
     def _send(self, message, done, cancellable):

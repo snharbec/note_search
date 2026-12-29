@@ -815,11 +815,13 @@ note-search-quick
 bind = CTRL ALT, SPACE, exec, ~/.local/bin/note-search-quick
 ```
 
-The icon in the bar (if the desktop shows such icons) does the same; its menu has "Start at Login" and "Quit". `note-search-quick --background` starts it without showing the window.
+The icon in the bar (if the desktop shows such icons) does the same; its menu has "Data Sources…", "Start at Login" and "Quit". `note-search-quick --background` starts it without showing the window.
 
 The window works like the one for macOS, with these keys: `Ctrl+↩` instead of `⌘↩` opens the folder of the file, `Alt+←` instead of `⌘←` goes back. A click next to the window closes it.
 
 If the server is not at `http://localhost:3000`, set `NOTE_SEARCH_SERVER`, for example with `NOTE_SEARCH_SERVER=http://localhost:8080` in `~/.config/environment.d/note_search.conf`, and log in again.
+
+"Data Sources…" (also the gear in the window, or `Ctrl+,`) lists the [data sources](#data-sources) and adds new ones: enter a name and choose a directory. It is written to the config file and scanned right away; `web --watch` then keeps it up to date. Removing sources, and adding ones with source code, is possible in the [web page's preferences](#preferences).
 
 On desktops without the layer-shell protocol (GNOME), it is an ordinary window that the desktop places.
 
@@ -901,7 +903,7 @@ note_search clear --source jira                      # remove jira from the data
 - For a directory with source code, use the `[Code]` section instead, see [Source Code](#source-code).
 - After removing a source from the config, its notes stay in the database until you run `clear --source <name>`. If a source's directory is missing (e.g. an unmounted disk), import reports an error and keeps its notes.
 - `import --watch` reads the config once at start; restart it after changing `[Sources]` or `[Code]`. `web --watch` notices changes by itself.
-- Sources can also be added and removed in the [web page's preferences](#preferences).
+- Sources can also be added and removed in the [web page's preferences](#preferences), and added in the [quick search window for Linux](#quick-search-window-linux).
 
 ### Attribute Mapping Configuration
 

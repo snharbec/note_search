@@ -38,10 +38,12 @@ class App(Adw.Application):
         from server import Server
         from tray import Tray
 
-        server = Server(os.environ.get("NOTE_SEARCH_SERVER") or "http://localhost:3000")
-        self.window = SearchWindow(self, server)
+        self.server = Server(os.environ.get("NOTE_SEARCH_SERVER") or "http://localhost:3000")
+        self.window = SearchWindow(self, self.server, self.edit_sources)
+        self.sources = None
         self.tray = Tray("Note Search", "system-search-symbolic", self.window.toggle, [
             ("Search", self.window.toggle, None),
+            ("Data Sources…", self.edit_sources, None),
             ("Start at Login", self.toggle_login, AUTOSTART.exists),
             (None, None, None),
             ("Quit", self.quit, None),
@@ -52,6 +54,16 @@ class App(Adw.Application):
         if not command_line.get_options_dict().contains("background"):
             self.window.toggle()
         return 0
+
+    def edit_sources(self):
+        from sources import SourcesWindow
+
+        # The search window covers the others.
+        self.window.dismiss()
+        if not self.sources:
+            self.sources = SourcesWindow(self, self.server)
+            self.sources.connect("close-request", lambda _: setattr(self, "sources", None))
+        self.sources.present()
 
     def toggle_login(self):
         if AUTOSTART.exists():
