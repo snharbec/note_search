@@ -797,7 +797,7 @@ open -a "Note Search"
 | `⌘←` | back, after following a link to another note in the preview |
 | `Esc` | close the suggestions, then the window |
 
-"Data Sources…" (also the gear in the window, or `⌘,`) lists the [data sources](#data-sources) and adds new ones: enter a name and choose a directory. It is written to the config file and scanned right away; `web --watch` then keeps it up to date. Removing sources, and adding ones with source code, is possible in the [web page's preferences](#preferences).
+"Data Sources…" (also the gear in the window, or `⌘,`) lists the [data sources](#data-sources) and adds new ones: enter a name and choose a directory. It is written to the config file and scanned right away; `web --watch` then keeps it up to date. ⊖ removes a source from the config file; its files stay in the database until `clear --source <name>`. Adding sources with source code is possible in the [web page's preferences](#preferences).
 
 If the server is not at `http://localhost:3000`: `defaults write com.note_search.quick server http://localhost:8080`, then restart the app.
 
@@ -903,7 +903,7 @@ note_search clear --source jira                      # remove jira from the data
 - For a directory with source code, use the `[Code]` section instead, see [Source Code](#source-code).
 - After removing a source from the config, its notes stay in the database until you run `clear --source <name>`. If a source's directory is missing (e.g. an unmounted disk), import reports an error and keeps its notes.
 - `import --watch` reads the config once at start; restart it after changing `[Sources]` or `[Code]`. `web --watch` notices changes by itself.
-- Sources can also be added and removed in the [web page's preferences](#preferences), and added in the quick search window ([macOS](#quick-search-window-macos), [Linux](#quick-search-window-linux)).
+- Sources can also be added and removed in the [web page's preferences](#preferences), and in the quick search window ([macOS](#quick-search-window-macos), [Linux](#quick-search-window-linux); the one for Linux can only add).
 
 ### Attribute Mapping Configuration
 
