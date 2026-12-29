@@ -1,4 +1,4 @@
-// The window with the data sources: lists them and adds new ones.
+// The window with the data sources: lists them, adds new ones and removes them.
 
 import AppKit
 import SwiftUI
@@ -48,6 +48,20 @@ final class Sources: ObservableObject {
     func add() {
         guard canAdd else { return }
         let entry = entry
+        change { $0 + [entry] } then: {
+            self.name = ""
+            self.directory = ""
+        }
+    }
+
+    /// Removes `source` from the config file. Its files stay in the database.
+    func remove(_ source: DataSource) {
+        guard !saving else { return }
+        change { $0.filter { $0.name != source.name } }
+    }
+
+    private func change(_ edit: @escaping ([DataSource.Entry]) -> [DataSource.Entry],
+                        then done: @escaping () -> Void = {}) {
         saving = true
         message = nil
         Task {
@@ -55,10 +69,9 @@ final class Sources: ObservableObject {
             do {
                 // Another program may have changed them since they were shown,
                 // and the server replaces all sources by those it is sent.
-                let keep = try await server.dataSources().sources.filter(\.editable).map(\.entry)
-                try await server.save(keep + [entry])
-                name = ""
-                directory = ""
+                let entries = try await server.dataSources().sources.filter(\.editable).map(\.entry)
+                try await server.save(edit(entries))
+                done()
                 load()
             } catch { message = server.explain(error) }
         }
@@ -68,13 +81,23 @@ final class Sources: ObservableObject {
 struct SourcesView: View {
     @ObservedObject var sources: Sources
     @FocusState private var naming: Bool
+    @State private var removing: DataSource?
 
     var body: some View {
         Form {
             Section {
                 ForEach(sources.list, id: \.name) { source in
                     LabeledContent {
-                        Text(source.status ?? "\(source.count) \(source.count == 1 ? "file" : "files")")
+                        HStack {
+                            Text(source.status ?? "\(source.count) \(source.count == 1 ? "file" : "files")")
+                            if sources.canEdit && source.editable {
+                                Button { removing = source } label: { Image(systemName: "minus.circle") }
+                                    .buttonStyle(.plain)
+                                    .disabled(sources.saving)
+                                    .help("Remove \(source.name)")
+                                    .accessibilityLabel("Remove \(source.name)")
+                            }
+                        }
                     } label: {
                         Text(source.name)
                         Text(source.dir.isEmpty ? "not in the config file" : source.dir)
@@ -103,6 +126,14 @@ struct SourcesView: View {
         }
         .formStyle(.grouped)
         .frame(minWidth: 480, minHeight: 360)
+        .alert("Remove “\(removing?.name ?? "")”?",
+               isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+               presenting: removing) { source in
+            Button("Remove", role: .destructive) { sources.remove(source) }
+            Button("Cancel", role: .cancel) {}
+        } message: { source in
+            Text("It is removed from the config file. No files are deleted, and those already imported can still be found until you run “note_search clear --source \(source.name)”.")
+        }
     }
 
     private func choose() {
