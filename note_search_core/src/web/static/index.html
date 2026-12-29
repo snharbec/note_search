@@ -474,6 +474,13 @@
       .body mark.current {
         background: #f97316;
       }
+      :root[data-embedded],
+      :root[data-embedded] body {
+        background: transparent;
+      }
+      :root[data-embedded] .preview-head {
+        display: none;
+      }
       .plain-text {
         font-variant-ligatures: none;
         white-space: pre-wrap;
@@ -3924,15 +3931,36 @@
         $("#search").focus();
       });
 
-      setSearchMode(localStorage.getItem("ns-search-mode"));
-      const start = stateFromURL();
-      loadAutocompleteData();
-      loadSources()
-        .catch((e) => console.error("loadSources failed:", e))
-        .then(() => {
-          if (start) applyHistoryState(start);
-          else runSearch();
-        });
+      // `/?embedded` only has the preview of a file, for the macOS window. It
+      // calls `showFile` with a match, what was typed and the section to go to.
+      function startEmbedded() {
+        document.documentElement.dataset.embedded = "";
+        const pane = el("div");
+        document.body.replaceChildren(pane);
+        loadAutocompleteData(); // to tell filters from words
+        matchMedia("(prefers-color-scheme: dark)").addEventListener("change", initTheme);
+        window.showFile = (match, query, hit) => {
+          pane.current = null;
+          if (!match) return clear(pane);
+          scrollTo(0, 0);
+          return showPreview(pane, match, wordPattern(query), hit);
+        };
+      }
+
+      function startPage() {
+        setSearchMode(localStorage.getItem("ns-search-mode"));
+        const start = stateFromURL();
+        loadAutocompleteData();
+        loadSources()
+          .catch((e) => console.error("loadSources failed:", e))
+          .then(() => {
+            if (start) applyHistoryState(start);
+            else runSearch();
+          });
+      }
+
+      if (new URLSearchParams(location.search).has("embedded")) startEmbedded();
+      else startPage();
     </script>
   </body>
 </html>

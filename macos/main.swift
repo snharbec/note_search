@@ -96,6 +96,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
                                          y: area.midY - panel.frame.height / 2 + area.height * 0.08))
         }
         search.loadNames()
+        search.preview.load()
         panel.makeKeyAndOrderFront(nil)
         // Typing replaces the last search.
         DispatchQueue.main.async { NSApp.sendAction(#selector(NSText.selectAll), to: nil, from: nil) }
