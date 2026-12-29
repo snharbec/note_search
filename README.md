@@ -799,6 +799,30 @@ open -a "Note Search"
 
 If the server is not at `http://localhost:3000`: `defaults write com.note_search.quick server http://localhost:8080`, then restart the app.
 
+### Quick Search Window (Linux)
+
+`linux/` has the same window for Wayland desktops. It needs GTK 4.12, libadwaita 1.6, WebKitGTK 6.0, gtk4-layer-shell and PyGObject, and `note_search web` running on the same computer:
+
+```bash
+sudo pacman -S --needed python-gobject gtk4 libadwaita webkitgtk-6.0 gtk4-layer-shell   # Arch
+linux/install.sh        # into ~/.local
+note-search-quick
+```
+
+`note-search-quick` shows and hides the window. Wayland programs can't choose a global shortcut themselves, so bind a key to it in the desktop's settings, for example in Hyprland:
+
+```ini
+bind = CTRL ALT, SPACE, exec, ~/.local/bin/note-search-quick
+```
+
+The icon in the bar (if the desktop shows such icons) does the same; its menu has "Start at Login" and "Quit". `note-search-quick --background` starts it without showing the window.
+
+The window works like the one for macOS, with these keys: `Ctrl+↩` instead of `⌘↩` opens the folder of the file, `Alt+←` instead of `⌘←` goes back. A click next to the window closes it.
+
+If the server is not at `http://localhost:3000`, set `NOTE_SEARCH_SERVER`, for example with `NOTE_SEARCH_SERVER=http://localhost:8080` in `~/.config/environment.d/note_search.conf`, and log in again.
+
+On desktops without the layer-shell protocol (GNOME), it is an ordinary window that the desktop places.
+
 ### Environment Variables
 
 You can set default values using environment variables:

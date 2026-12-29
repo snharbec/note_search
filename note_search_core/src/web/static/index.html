@@ -3997,8 +3997,9 @@
         $("#search").focus();
       });
 
-      // `/?embedded` only has the preview of a file, for the macOS window. It
-      // calls `showFile` with a match, what was typed and the section to go to.
+      // `/?embedded` only has the preview of a file, for the windows in `macos/`
+      // and `linux/`. They call `showFile` with a match, what was typed and the
+      // section to go to.
       function startEmbedded() {
         document.documentElement.dataset.embedded = "";
         const pane = el("div");
@@ -4006,7 +4007,7 @@
         loadAutocompleteData(); // to tell filters from words
         matchMedia("(prefers-color-scheme: dark)").addEventListener("change", initTheme);
         const title = el("strong");
-        const back = el("button", { text: "‹ Back", title: "⌘←", onclick: () => window.goBack() });
+        const back = el("button", { text: "‹ Back", title: navigator.platform.startsWith("Mac") ? "⌘←" : "Alt+←", onclick: () => window.goBack() });
         const bar = el("div", { class: "followed" }, back, title);
         // The files from which links were followed, with their places.
         let before = [];
