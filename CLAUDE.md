@@ -112,6 +112,9 @@ Search support lives in `init_search_schema`: FTS5 tables `notes_fts`/`segments_
 rows are inserted from Rust (`write_note_aliases`). `DatabaseService::connect` overrides SQL
 `LOWER()` with Unicode lowercasing; tag/link matching in `QueryBuilder` relies on it.
 
+`machines.rs`: daily notes per machine (`[Machine]` in the config) and Syncthing's conflict copies.
+Code that walks a source's directory must skip files for which `machines::is_left_out`.
+
 ### Import path
 
 `markdown_parser.rs` does the actual parsing (frontmatter, todos, tags, links, tag-hierarchy

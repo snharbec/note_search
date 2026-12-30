@@ -1,3 +1,4 @@
+use crate::machines::is_left_out;
 use std::fs;
 use std::path::Path;
 use std::process;
@@ -65,7 +66,7 @@ pub fn handle_linker(database: &str, note_dir: &str, subdir: &str) {
 
     for entry in WalkDir::new(&target_dir).into_iter().filter_map(|e| e.ok()) {
         let path = entry.path();
-        if path.extension().is_some_and(|e| e == "md") {
+        if path.extension().is_some_and(|e| e == "md") && !is_left_out(path, &target_dir) {
             match process_file_for_links(path, &patterns) {
                 Ok(count) => {
                     if count > 0 {

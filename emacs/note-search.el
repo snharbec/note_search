@@ -172,6 +172,24 @@ Read when the package is loaded."
   (let ((system-time-locale "C"))
     (format-time-string format time)))
 
+(defun note-search-machine ()
+  "This computer's name for daily notes, or nil.
+It is `name' in the [Machine] section of note_search's config file."
+  (with-temp-buffer
+    (let ((code (condition-case nil
+                    (process-file note-search-command nil t nil "machine")
+                  (file-missing 0)))
+          (out (string-trim (buffer-string))))
+      ;; Otherwise the note of another machine would be written to.
+      (unless (eq code 0) (user-error "note_search machine: %s" out))
+      (unless (string-empty-p out) out))))
+
+(defun note-search--day-name (date)
+  "Name, without suffix, of this computer's daily note for DATE."
+  (if-let* ((machine (note-search-machine)))
+      (concat date "-" machine)
+    date))
+
 (defun note-search--type (name)
   "Return the plist of note type NAME."
   (or (cdr (assoc name note-search-types))
@@ -466,7 +484,9 @@ Used by `note-search-insert-file-link' and `note-search-insert-block'.")
            (element (string-replace " " "_" element)))
       (when (or (plist-get stconf :day-prefix) (plist-get tconf :day-prefix))
         (let ((date (note-search--date note-search-date-format)))
-          (setq filename (concat date (if (string-empty-p filename) "" "-") filename))
+          (setq filename (cond ((not (string-empty-p filename)) (concat date "-" filename))
+                               ((equal type "daily") (note-search--day-name date))
+                               (t date)))
           (when (string-empty-p title) (setq title date))))
       (when (plist-get stconf :add-type)
         (setq filename (concat subtype "-" filename)))
@@ -480,7 +500,8 @@ Used by `note-search-insert-file-link' and `note-search-insert-block'.")
             (find-file file)
           (note-search--create type subtype file
                                (list :title title :name name :ref element
-                                     :refname refname)))))))
+                                     :refname refname)))
+        (note-search--mention-same-day)))))
 
 (defun note-search--pick-entity (type)
   "Pick an existing entity of TYPE.  Return its name (lowercase, no suffix)."
@@ -580,7 +601,7 @@ Interactively, choose the type."
     (let* ((time (encode-time (list 0 0 12 day month year)))
            (dir (expand-file-name (format "daily/%d/%s" year (note-search--date "%b" time))
                                   (note-search-notes-dir)))
-           (file (expand-file-name (concat date ".md") dir)))
+           (file (expand-file-name (concat (note-search--day-name date) ".md") dir)))
       (unless (file-exists-p file)
         (let ((content (or (note-search-render-template
                             (expand-file-name "daily.md" (note-search-templates-dir))
@@ -589,7 +610,52 @@ Interactively, choose the type."
           (make-directory dir t)
           (with-temp-file file (insert content))
           (message "Created day note: %s" date)))
-      (find-file file))))
+      (find-file file)
+      (note-search--mention-same-day))))
+
+(defun note-search--same-day-files (file)
+  "The other daily notes for the day of FILE, written on other machines."
+  (when (and file
+             (string-match "/daily/\\(?:.*/\\)?\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)\\(?:-[^/]*\\)?\\.md\\'"
+                           file))
+    (let ((day (match-string 1 file)))
+      (seq-remove (lambda (other)
+                    (or (string-search ".sync-conflict-" other)
+                        (string= (file-name-nondirectory other) (file-name-nondirectory file))))
+                  (and (file-directory-p (file-name-directory file))
+                       (directory-files (file-name-directory file) t
+                                        (concat "\\`" day "\\(?:-.*\\)?\\.md\\'")))))))
+
+(defun note-search--mention-same-day ()
+  "Say so if there are other daily notes for the day of this one."
+  (when-let* ((files (note-search--same-day-files buffer-file-name)))
+    (message "Also this day: %s (M-x note-search-same-day)"
+             (mapconcat #'file-name-base files ", "))))
+
+;;;###autoload
+(defun note-search-same-day ()
+  "Show another machine's daily note for the day of this one."
+  (interactive)
+  (let* ((files (or (note-search--same-day-files buffer-file-name)
+                    (user-error "There is no other daily note for this day")))
+         (names (mapcar #'file-name-nondirectory files))
+         (name (if (cdr names) (completing-read "Daily note: " names nil t) (car names))))
+    (find-file-other-window (expand-file-name name (file-name-directory buffer-file-name)))))
+
+;;;###autoload
+(defun note-search-conflicts ()
+  "Compare a file with the copy Syncthing made after a conflict.
+Such copies appear when a file was changed on two computers before they
+were in step.  Delete the copy when nothing is missing in the file."
+  (interactive)
+  (let* ((pairs (mapcar (lambda (line) (split-string line "\t"))
+                        (or (note-search--lines "conflicts") (user-error "No conflicts"))))
+         (copy (if (cdr pairs) (completing-read "Conflict: " (mapcar #'car pairs) nil t) (caar pairs)))
+         (original (cadr (assoc copy pairs))))
+    (if (file-exists-p original)
+        (ediff-files original copy)
+      (find-file copy)
+      (message "%s is gone, only this copy is left" (file-name-nondirectory original)))))
 
 ;;;; Source and type filter
 
@@ -3336,14 +3402,22 @@ written; text from the section on is left out."
     (note-search-backlinks-refresh)))
 
 (defun note-search--find-note-file (name)
-  "Return the note file named NAME (case, _ and space ignored), or nil."
-  (let ((re (concat "\\`" (note-search--name-regexp (downcase name))
-                    "\\.\\(md\\|markdown\\)\\'"))
-        (case-fold-search t))
-    (seq-some (lambda (f)
-                (when (string-match-p re (file-name-nondirectory f))
-                  (expand-file-name f (note-search-notes-dir))))
-              (note-search--fd (note-search-notes-dir) "--extension" "md"))))
+  "Return the note file named NAME (case, _ and space ignored), or nil.
+For a day without a note of that name, return a machine's daily note."
+  (let* ((files (note-search--fd (note-search-notes-dir) "--extension" "md"))
+         (case-fold-search t)
+         (find (lambda (re)
+                 (seq-some (lambda (f)
+                             (when (string-match-p re f)
+                               (expand-file-name f (note-search-notes-dir))))
+                           files))))
+    (or (funcall find (concat "\\(?:\\`\\|/\\)" (note-search--name-regexp (downcase name))
+                              "\\.\\(md\\|markdown\\)\\'"))
+        (when (string-match-p "\\`[0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\'" name)
+          (setq files (seq-remove (lambda (f) (string-search ".sync-conflict-" f)) (sort files #'string<)))
+          (let ((day "\\(?:\\`\\|/\\)daily/\\(?:.*/\\)?"))
+            (or (funcall find (concat day (regexp-quote (note-search--day-name name)) "\\.md\\'"))
+                (funcall find (concat day name "-[^/]*\\.md\\'"))))))))
 
 ;;;###autoload
 (defun note-search-open-page (name)

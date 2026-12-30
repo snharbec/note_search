@@ -328,7 +328,12 @@ function M.setup(cfg)
 
 			local month_names = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
 			local month_name = month_names[month_num]
-			local file_path = string.format("%s/daily/%s/%s/%s.md", notes_dir, year, month_name, input)
+			local machines = require("note_search.machines")
+			local day_name = machines.day_name(input)
+			if not day_name then
+				return
+			end
+			local file_path = string.format("%s/daily/%s/%s/%s.md", notes_dir, year, month_name, day_name)
 
 			local stat = vim.loop.fs_stat(file_path)
 			if stat then
@@ -359,11 +364,20 @@ function M.setup(cfg)
 					vim.notify("Failed to create day note", vim.log.levels.ERROR)
 				end
 			end
+			machines.mention_same_day()
 		end)
 	end
 
 	vim.api.nvim_create_user_command("NoteCreateDayNote", function()
 		create_day_note()
+	end, {})
+
+	vim.api.nvim_create_user_command("NoteSameDay", function()
+		require("note_search.machines").same_day()
+	end, {})
+
+	vim.api.nvim_create_user_command("NoteConflicts", function()
+		require("note_search.machines").conflicts()
 	end, {})
 
 	vim.api.nvim_create_user_command("NoteBacklinks", function()

@@ -754,7 +754,8 @@ Pages are rendered with `pdftoppm` (poppler) for PDFs and, for the other formats
 - `GET /api/preview` — image or first page of a file in the database (`filename`)
 - `GET /api/sources`, `PUT /api/sources` — list and replace the data sources
 - `GET /api/search` — JSON search endpoint (`text`, `q` for the Obsidian-like query syntax, `attributes`, `kind`, `sources`)
-- `GET /api/note` — a single note's title, content, and backlinks as JSON
+- `GET /api/note` — a single note's title, content, backlinks, and other daily notes of its day as JSON
+- `GET /api/conflicts`, `GET /api/conflict` — the copies Syncthing made after conflicts, and the text of one (`copy`) and its file
 - `GET /api/tags`, `GET /api/links` — distinct tag/link values, used for `@`/`#` autocomplete in the search box
 - `GET /api/graph` — the full note-link graph (nodes + edges) backing the graph view
 
@@ -1012,6 +1013,32 @@ Will be automatically tagged with:
 - `project/alpha/feature`
 
 This allows you to search for a parent tag (e.g., `project`) to find all notes within that category, while still being able to drill down into specific sub-tags when needed.
+
+### Notes From Several Computers
+
+If you write notes on several computers, let a program like [Syncthing](https://syncthing.net) keep the directories in step, and run `note_search web --watch` on each. Don't share the database: it is made from the files, and has paths that are only right on one computer.
+
+So that two computers don't write to the same daily note, give all but your main one a name in their config file, which must not be shared either:
+
+```ini
+[Machine]
+name=laptop
+```
+
+- `create-note`, Emacs and Neovim then write to `2026-12-29-laptop.md` instead of `2026-12-29.md`. `note_search machine` prints the name.
+- `[[2026-12-29]]` opens the note without a machine's name; if there is none, this computer's, then another's.
+- The web page and the quick search windows show the day's other notes below a daily note. In Emacs, `M-x note-search-same-day` opens them, in Neovim `:NoteSameDay`.
+- `created:2026-12-29` finds all of them, by the `created` attribute in the frontmatter.
+
+If a file was changed on two computers before they were in step, Syncthing keeps the other version as `name.sync-conflict-….md`. Such copies are not imported. They are listed
+
+- on the web page's start page, under "Conflicts to resolve", with both versions side by side,
+- by `note_search conflicts`, as `copy<TAB>file`,
+- by `M-x note-search-conflicts` in Emacs (with Ediff) and `:NoteConflicts` in Neovim (as a diff).
+
+Take over into the file what is missing there, then delete the copy.
+
+Files in hidden directories, such as Syncthing's `.stversions`, are not imported.
 
 ### Create Note
 

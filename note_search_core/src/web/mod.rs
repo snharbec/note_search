@@ -1,4 +1,5 @@
 mod assets;
+mod conflicts;
 mod find;
 mod preferences;
 mod links;
@@ -76,6 +77,8 @@ struct NoteViewResponse {
     preview: bool,
     #[serde(rename = "type")]
     kind: Option<String>,
+    /// For a daily note: the others of its day, from other machines.
+    same_day: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -144,6 +147,8 @@ pub async fn start_server(
         .route("/api/tags", get(tags_handler))
         .route("/api/links", get(links_handler))
         .route("/api/link", get(links::handler))
+        .route("/api/conflicts", get(conflicts::list_handler))
+        .route("/api/conflict", get(conflicts::text_handler))
         .route("/api/attributes", get(attributes_handler))
         .route("/api/attribute-values", get(attribute_values_handler))
         .route("/api/graph", get(graph_handler))
@@ -469,6 +474,7 @@ async fn note_handler(
     let backlinks = get_backlinks(Path::new(&db_service.database_path), &params.filename, &db_service.sources).unwrap_or_default();
     
     let content = body;
+    let same_day = crate::machines::same_day(&conn, &params.filename, &db_service.sources).unwrap_or_default();
 
     Json(NoteViewResponse {
         filename: params.filename,
@@ -477,6 +483,7 @@ async fn note_handler(
         backlinks,
         preview,
         kind,
+        same_day,
     })
 }
 

@@ -139,10 +139,17 @@ pub(crate) fn resolve_link(conn: &Connection, link: &str, sources: &[String]) ->
              ORDER BY length(filename) LIMIT 1",
             crate::sources::filter_sql("filename", sources)
         ),
-        [name],
+        [&name],
         |row| row.get(0),
     )
     .ok()
+    .or_else(|| {
+        // A day of which there are only notes with a machine's name.
+        chrono::NaiveDate::parse_from_str(&name, "%Y-%m-%d").ok()?;
+        let machine = crate::machines::machine_name().unwrap_or_default();
+        let notes = crate::machines::day_notes(conn, &name, machine.as_deref(), sources).ok()?;
+        notes.into_iter().next()
+    })
 }
 
 /// "LINE: text (due DATE)" for each open todo of `filename`.

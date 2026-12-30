@@ -12,8 +12,10 @@
   (declare (indent 0))
   `(let* ((dir (make-temp-file "note-search-test" t))
           (note-search-notes-directory dir))
-     (unwind-protect (progn ,@body)
-       (delete-directory dir t))))
+     ;; Not the name in the config file of whoever runs the tests.
+     (cl-letf (((symbol-function 'note-search-machine) #'ignore))
+       (unwind-protect (progn ,@body)
+         (delete-directory dir t)))))
 
 (defun note-search-test--write (file content)
   (make-directory (file-name-directory file) t)
@@ -615,6 +617,55 @@
         (when buf (kill-buffer buf))))
     (should-error (note-search-day-note "2025-13-01") :type 'user-error)
     (should-error (note-search-day-note "24.12.2025") :type 'user-error)))
+
+(ert-deftest note-search-test-machine-daily-notes ()
+  (note-search-test--with-notes
+    (note-search-test--write (expand-file-name "templates/daily.md" dir) "# {{title}}\n")
+    (let ((before (buffer-list))
+          (day (expand-file-name "daily/2025/Dec/" dir)))
+      (cl-letf (((symbol-function 'note-search-machine) (lambda () "laptop"))
+                ((symbol-function 'note-search--enter-insert) #'ignore))
+        (unwind-protect
+            (progn
+              (note-search-daily)
+              (should (string-match-p "/[0-9-]\\{10\\}-laptop\\.md\\'" buffer-file-name))
+              (should (string-match-p "\\`# [0-9-]\\{10\\}\n" (buffer-string)))
+              (note-search-day-note "2025-12-24")
+              (should (equal buffer-file-name (concat day "2025-12-24-laptop.md")))
+              (should-not (note-search--same-day-files buffer-file-name))
+              (should-error (note-search-same-day) :type 'user-error)
+              ;; Links to a day lead to its only note, then to the main one.
+              (should (equal (note-search--find-note-file "2025-12-24") buffer-file-name))
+              (should-not (note-search--find-note-file "2025-12-23"))
+              (dolist (name '("2025-12-24.md" "2025-12-24-desktop.md" "2025-12-25-desktop.md"
+                              "2025-12-24.sync-conflict-20251224-101112-ABCDEF7.md"))
+                (note-search-test--write (concat day name) name))
+              (should (equal (note-search--find-note-file "2025-12-24") (concat day "2025-12-24.md")))
+              (should (equal (note-search--find-note-file "2025-12-25") (concat day "2025-12-25-desktop.md")))
+              (should (equal (mapcar #'file-name-nondirectory
+                                     (note-search--same-day-files buffer-file-name))
+                             '("2025-12-24-desktop.md" "2025-12-24.md")))
+              (cl-letf (((symbol-function 'completing-read) (lambda (_ names &rest _) (cadr names))))
+                (note-search-same-day))
+              (should (equal buffer-file-name (concat day "2025-12-24.md"))))
+          (mapc #'kill-buffer (seq-difference (buffer-list) before)))))))
+
+(ert-deftest note-search-test-conflicts ()
+  (note-search-test--with-notes
+    (let ((copy (expand-file-name "a.sync-conflict-20251224-101112-ABCDEF7.md" dir))
+          (original (expand-file-name "a.md" dir))
+          compared)
+      (note-search-test--write copy "copy")
+      (cl-letf (((symbol-function 'note-search--lines) (lambda (&rest _) (list (concat copy "\t" original))))
+                ((symbol-function 'ediff-files) (lambda (&rest files) (setq compared files))))
+        (note-search-conflicts)
+        (should (equal buffer-file-name copy))
+        (kill-buffer)
+        (note-search-test--write original "file")
+        (note-search-conflicts)
+        (should (equal compared (list original copy))))
+      (cl-letf (((symbol-function 'note-search--lines) #'ignore))
+        (should-error (note-search-conflicts) :type 'user-error)))))
 
 ;;;; Pickers
 

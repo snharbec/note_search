@@ -1,3 +1,4 @@
+use crate::machines::is_left_out;
 use crate::sources::Source;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -1971,7 +1972,8 @@ pub fn remove_orphaned_notes(
 
     let mut removed_count = 0;
     for filename in db_filenames {
-        if !source.contains(&filename) {
+        let left_out = !source.code && is_left_out(&source.dir.join(&filename), &source.dir);
+        if left_out || !source.contains(&filename) {
             delete_note_rows(conn, &filename)?;
             removed_count += 1;
         }
@@ -2021,7 +2023,7 @@ pub fn update_files_in_db(
     for filename in filenames {
         let file_path = input_dir.join(filename);
 
-        if !file_path.exists() {
+        if !file_path.exists() || is_left_out(&file_path, input_dir) {
             conn.execute(
                 "DELETE FROM todo_entries WHERE filename = ?1",
                 rusqlite::params![filename],
@@ -2076,6 +2078,7 @@ pub fn parse_markdown_directory_batch(
         .into_iter()
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file() && e.path().extension().is_some_and(|ext| ext == "md"))
+        .filter(|e| !is_left_out(e.path(), input_dir))
     {
         let data = process_markdown_file_with_config(
             entry.path(),

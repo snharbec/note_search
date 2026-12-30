@@ -126,7 +126,15 @@ local function open_or_create(type_name, subtype_name, element)
 	element = string.gsub(element, " ", "_")
 	if stconf.day_prefix or tconf.day_prefix then
 		local sep = #filename_of_note > 0 and "-" or ""
-		filename_of_note = os_date_en(cfg.date_format) .. sep .. filename_of_note
+		local date = os_date_en(cfg.date_format)
+		if type_name == "daily" and #filename_of_note == 0 then
+			filename_of_note = require("note_search.machines").day_name(date)
+			if not filename_of_note then
+				return
+			end
+		else
+			filename_of_note = date .. sep .. filename_of_note
+		end
 		if #name_of_note == 0 then
 			name_of_note = os_date_en(cfg.date_format)
 		end
@@ -145,10 +153,11 @@ local function open_or_create(type_name, subtype_name, element)
 	file_path = file_path .. filename_of_note .. cfg.suffix
 	if vim.fn.filereadable(file_path) == 1 then
 		vim.cmd("edit " .. file_path)
-		return
+	else
+		local replace_elements = { title = name_of_note, name = name, ref = element, refname = simple_name }
+		create(type_name, subtype_name, file_path, replace_elements)
 	end
-	local replace_elements = { title = name_of_note, name = name, ref = element, refname = simple_name }
-	create(type_name, subtype_name, file_path, replace_elements)
+	require("note_search.machines").mention_same_day()
 end
 
 function M.note(type_name, subtype_name)
