@@ -8,6 +8,7 @@ use crate::commands::browser_history;
 use crate::code_parser;
 use crate::commands::mapping::MappingConfig;
 use crate::document_parser;
+use crate::machines::is_left_out;
 use crate::embeddings;
 use crate::markdown_parser;
 use crate::sources::Source;
@@ -210,8 +211,11 @@ pub fn do_import_with_tracking(
         .filter(|e| e.file_type().is_file())
     {
         let path = entry.path().to_path_buf();
+        if is_left_out(&path, &source.dir) {
+            continue;
+        }
         if !path.extension().is_some_and(|ext| ext == "md") {
-            if document_parser::is_document(&path) && !in_hidden_dir(&path, &source.dir) {
+            if document_parser::is_document(&path) {
                 documents.push(path);
             }
             continue;
@@ -409,16 +413,6 @@ fn fill_missing_embeddings(
     Ok(count)
 }
 
-/// Whether a directory between `root` and `path` is hidden, like `.git`.
-fn in_hidden_dir(path: &Path, root: &Path) -> bool {
-    path.parent()
-        .and_then(|dir| dir.strip_prefix(root).ok())
-        .is_some_and(|dir| {
-            dir.components()
-                .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
-        })
-}
-
 /// The new or changed ones of `documents`. Those with a converted note next
 /// to them (its `source:` names the file) are left out, and removed from the
 /// database if they were imported before that note existed.
@@ -520,6 +514,31 @@ mod tests {
             .unwrap();
         assert_eq!(do_import_with_tracking(&source, &db, &mut mtimes, false).unwrap(), 1);
         assert_eq!(note_count(&db), 2);
+    }
+
+    #[test]
+    fn test_copies_of_syncthing_are_left_out() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = dir.path().join("db.sqlite");
+        let notes = dir.path().join("notes");
+        let source = Source::notes(&notes);
+        let copy = "a.sync-conflict-20261229-101112-ABCDEF7";
+        fs::create_dir_all(notes.join(".stversions")).unwrap();
+        fs::write(notes.join("a.md"), "# A\n").unwrap();
+        let import =
+            || do_import_with_tracking(&source, &db, &mut HashMap::new(), false).unwrap();
+        assert_eq!(import(), 1);
+        // As if imported by an earlier version.
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute("INSERT INTO markdown_data (filename, source) VALUES (?1, 'notes')", [format!("{copy}.md")])
+            .unwrap();
+
+        fs::write(notes.join(".stversions/a~20261228-101112.md"), "# Old\n").unwrap();
+        fs::write(notes.join(format!("{copy}.md")), "# Copy\n").unwrap();
+        fs::write(notes.join(format!("{copy}.png")), "x").unwrap();
+        import();
+        assert_eq!(note_count(&db), 1);
     }
 
     #[test]

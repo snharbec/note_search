@@ -1132,6 +1132,57 @@
       .preferences .preferences-error {
         color: #dc2626;
       }
+      dialog.conflict {
+        width: min(1200px, 94vw);
+        max-width: none;
+      }
+      .conflict-text {
+        max-height: 60vh;
+        overflow: auto;
+        border: 1px solid var(--ns-border);
+        border-radius: var(--ns-radius);
+      }
+      .conflict-text table {
+        width: 100%;
+        margin: 0;
+        table-layout: fixed;
+        font-family: var(--ns-mono);
+        font-size: 12px;
+      }
+      .conflict-text :is(td, th) {
+        padding: 2px 8px;
+        border: 0;
+        background: none;
+        color: var(--ns-text);
+        vertical-align: top;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .conflict-text th {
+        position: sticky;
+        top: 0;
+        background: var(--ns-head);
+        font-family: var(--ns-font);
+        text-align: left;
+      }
+      .conflict-text td.changed {
+        background: color-mix(in srgb, var(--ns-mark) 28%, transparent);
+      }
+      .conflict-text td.same {
+        color: var(--ns-text-muted);
+        text-align: center;
+      }
+      .conflict-buttons {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 10px 0;
+      }
+      .same-day {
+        margin-top: 28px;
+        padding-top: 4px;
+        border-top: 2px solid var(--ns-border);
+      }
       .preferences-close {
         text-align: right;
       }
@@ -1445,6 +1496,16 @@
       </p>
       <div id="help-text"></div>
       <div class="preferences-close"><button id="help-close">Close</button></div>
+    </dialog>
+
+    <dialog id="conflict" class="preferences conflict" aria-labelledby="conflict-title">
+      <h2 id="conflict-title"></h2>
+      <p>
+        This file was changed on two computers before they were in step. Take over into the file what
+        is missing there, then delete the copy.
+      </p>
+      <div id="conflict-body"></div>
+      <div class="preferences-close"><button id="conflict-close">Close</button></div>
     </dialog>
 
     <script src="/static/marked-15.0.12.min.js"></script>
@@ -2591,7 +2652,7 @@
 
         const body = el("div", { class: "preview-body" });
         if (res.preview) body.appendChild(notePreview(res));
-        body.appendChild(text);
+        body.append(text, ...sameDay(res, pane.show));
         clear(pane).append(
           el(
             "div",
@@ -3159,6 +3220,27 @@
         return body;
       }
 
+      // The other daily notes of the day of `res`, written on other machines.
+      function sameDay(res, show = (filename) => openNote(filename)) {
+        return (res.same_day || []).map((filename) => {
+          const part = el(
+            "section",
+            { class: "same-day" },
+            el("button", {
+              class: "refine-link",
+              text: filename.split("/").pop().replace(/\.md$/, ""),
+              title: `Show ${filename}`,
+              onclick: () => show(filename),
+            }),
+          );
+          fetch(`/api/note?filename=${encodeURIComponent(filename)}`)
+            .then((response) => response.json())
+            .then((note) => part.appendChild(buildNoteBody(note, show)))
+            .catch((e) => part.append(` could not be loaded: ${e.message}`));
+          return part;
+        });
+      }
+
       // Builds the note header/body/backlinks DOM for `res` as a detached
       // fragment, so both the full-page note view and the graph view's
       // inline preview panel can mount the same content.
@@ -3241,7 +3323,7 @@
         wrap.appendChild(header);
 
         if (res.preview) wrap.appendChild(notePreview(res));
-        wrap.appendChild(buildNoteBody(res));
+        wrap.append(buildNoteBody(res), ...sameDay(res));
 
         const backlinks = res.backlinks || [];
         if (backlinks.length) {
@@ -3905,11 +3987,118 @@
         loadStart(start).catch((e) => console.error("loadStart failed:", e));
       }
 
+      // Rows of a table that shows the lines of `a` and `b` side by side:
+      // [left, right, equal], null where the other side has more.
+      function compareLines(a, b) {
+        let start = 0;
+        while (start < a.length && start < b.length && a[start] === b[start]) start++;
+        let end = 0;
+        while (end < Math.min(a.length, b.length) - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+        const equal = (lines) => lines.map((line) => [line, line, true]);
+        const left = a.slice(start, a.length - end);
+        const right = b.slice(start, b.length - end);
+        const rows = equal(a.slice(0, start));
+        // Length of the longest common part from line i and j on. Without it
+        // for very long texts, where it would take too long.
+        const width = right.length + 1;
+        const common = left.length * right.length < 4e6 ? new Uint32Array((left.length + 1) * width) : null;
+        if (common)
+          for (let i = left.length - 1; i >= 0; i--)
+            for (let j = right.length - 1; j >= 0; j--)
+              common[i * width + j] =
+                left[i] === right[j]
+                  ? common[(i + 1) * width + j + 1] + 1
+                  : Math.max(common[(i + 1) * width + j], common[i * width + j + 1]);
+        let onlyLeft = [];
+        let onlyRight = [];
+        const flush = () => {
+          for (let n = 0; n < Math.max(onlyLeft.length, onlyRight.length); n++)
+            rows.push([onlyLeft[n] ?? null, onlyRight[n] ?? null, false]);
+          onlyLeft = [];
+          onlyRight = [];
+        };
+        let i = 0;
+        let j = 0;
+        while (i < left.length || j < right.length) {
+          if (common && i < left.length && j < right.length && left[i] === right[j]) {
+            flush();
+            rows.push([left[i++], right[j++], true]);
+          } else if (j >= right.length || (i < left.length && (!common || common[(i + 1) * width + j] >= common[i * width + j + 1])))
+            onlyLeft.push(left[i++]);
+          else onlyRight.push(right[j++]);
+        }
+        flush();
+        return rows.concat(equal(a.slice(a.length - end)));
+      }
+
+      function conflictTable(original, copy) {
+        const rows = compareLines(original.split("\n"), copy.split("\n"));
+        const cell = (line, equal) => el("td", { class: equal || line == null ? "" : "changed", text: line ?? "" });
+        const table = el("table", null, el("tr", null, el("th", { text: "File" }), el("th", { text: "Copy" })));
+        // Equal lines only next to changes.
+        const near = (n) => rows.slice(Math.max(n - 3, 0), n + 4).some((row) => !row[2]);
+        for (let n = 0; n < rows.length; n++) {
+          let hidden = n;
+          while (hidden < rows.length && !near(hidden)) hidden++;
+          if (hidden > n) {
+            const count = hidden - n;
+            const same = el("td", { class: "same", text: `… ${count} equal ${count === 1 ? "line" : "lines"} …` });
+            same.colSpan = 2;
+            table.appendChild(el("tr", null, same));
+            n = hidden - 1;
+          } else table.appendChild(el("tr", null, cell(rows[n][0], rows[n][2]), cell(rows[n][1], rows[n][2])));
+        }
+        return table;
+      }
+
+      async function showConflict(conflict) {
+        const body = clear($("#conflict-body"));
+        $("#conflict-title").textContent = `Conflict: ${conflict.original.split("/").pop()}`;
+        if (!$("#conflict").open) $("#conflict").showModal();
+        try {
+          const response = await fetch(`/api/conflict?${new URLSearchParams({ copy: conflict.copy })}`);
+          if (!response.ok) throw new Error(await response.text());
+          const { original, copy } = await response.json();
+          const tool = (button, text) => {
+            if (button) button.textContent = text;
+            return button;
+          };
+          const known = original != null;
+          body.append(
+            el("div", { class: "match-file", text: conflict.copy }),
+            el(
+              "div",
+              { class: "conflict-buttons" },
+              known ? tool(emacsButton(conflict.original, null, () => 1), "Edit file in Emacs") : null,
+              tool(emacsButton(conflict.copy, null, () => 1), "Edit copy in Emacs"),
+              tool(folderButton(conflict.copy), "Show copy in folder"),
+            ),
+            el(
+              "div",
+              { class: "conflict-text" },
+              copy == null
+                ? "The copy is no text, so it can't be compared here."
+                : known
+                  ? copy === original
+                    ? "Both are the same: the copy can be deleted."
+                    : conflictTable(original, copy)
+                  : el("div", null, "The file itself is gone. The copy has:", el("pre", { text: copy })),
+            ),
+          );
+        } catch (e) {
+          body.append(e.message);
+        }
+      }
+      $("#conflict-close").addEventListener("click", () => $("#conflict").close());
+
       // Recent files and open todos, shown before a search.
       async function loadStart(start) {
         const sources = selectedSources();
         const query = sources ? `?${new URLSearchParams({ sources: sources.join(",") })}` : "";
-        const response = await fetch(`/api/start${query}`);
+        const [response, conflicts] = await Promise.all([
+          fetch(`/api/start${query}`),
+          fetch("/api/conflicts").then((r) => (r.ok ? r.json() : [])),
+        ]);
         if (!response.ok) throw new Error(await response.text());
         const { notes, documents, todos } = await response.json();
 
@@ -3952,6 +4141,20 @@
           });
           rows.push(more);
         }
+        section(
+          "Conflicts to resolve",
+          conflicts
+            .filter((c) => !sources || sources.includes(c.source))
+            .map((c) =>
+              el(
+                "button",
+                { class: "start-row", onclick: () => showConflict(c) },
+                el("div", { text: c.original.split("/").pop() }),
+                el("span", { text: formatCardDate(c.modified) || "" }),
+                el("span", { class: "match-file short", text: c.copy, title: c.copy }),
+              ),
+            ),
+        );
         section("Open todos", rows);
         section("Recent notes", notes.map(file));
         section("Recent documents", documents.map(file));

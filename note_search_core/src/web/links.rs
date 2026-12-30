@@ -91,6 +91,7 @@ mod tests {
         conn.execute_batch(
             "INSERT INTO markdown_data (filename, source) VALUES
                ('daily/2026-12-28.md', 'notes'), ('daily/2026-12-21.md', 'notes'),
+               ('daily/2026-12-24-laptop.md', 'notes'),
                ('person/Jürgen_Haas.md', 'notes'), ('a/plan.md', 'notes'), ('a/b/plan.md', 'notes'),
                ('/jira/ENG-1.md', 'jira');
              INSERT INTO note_aliases VALUES ('person/Jürgen_Haas.md', 'JH');",
@@ -102,6 +103,8 @@ mod tests {
         };
         for (from, link, expected) in [
             ("daily/2026-12-28.md", "2026-12-21", "daily/2026-12-21.md"),
+            ("daily/2026-12-28.md", "2026-12-24", "daily/2026-12-24-laptop.md"),
+            ("daily/2026-12-28.md", "2026-12-23", ""),
             ("daily/2026-12-28.md", "../a/plan.md", "a/plan.md"),
             ("daily/2026-12-28.md", "/notes/a/plan.md#goals", "a/plan.md"),
             ("daily/2026-12-28.md", "jürgen haas", "person/Jürgen_Haas.md"),

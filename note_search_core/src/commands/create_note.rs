@@ -9,6 +9,18 @@ pub fn create_note(
     timestamp: bool,
     as_todo: bool,
 ) -> Result<PathBuf, String> {
+    let machine = crate::machines::machine_name()?;
+    create_note_on(machine.as_deref(), note_type, text, note_dir, timestamp, as_todo)
+}
+
+fn create_note_on(
+    machine: Option<&str>,
+    note_type: &str,
+    text: &str,
+    note_dir: &Path,
+    timestamp: bool,
+    as_todo: bool,
+) -> Result<PathBuf, String> {
     if note_type != "daily" {
         return Err(format!("Unsupported note type: {}", note_type));
     }
@@ -17,7 +29,7 @@ pub fn create_note(
     let year = now.format("%Y").to_string();
     let month_short = now.format("%b").to_string(); // e.g., Jun
     let date_str = now.format("%Y-%m-%d").to_string();
-    let filename = format!("{}.md", date_str);
+    let filename = crate::machines::day_file_name(&date_str, machine);
     let note_path = note_dir
         .join("daily")
         .join(&year)
@@ -168,6 +180,20 @@ mod tests {
         // Template is searched in the note directory
         let result = render_template("nonexistent", Path::new("."), &now, "2026-05-19");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_daily_note_of_a_machine() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("templates")).unwrap();
+        fs::write(dir.path().join("templates/daily.md"), "# {{title}}\n").unwrap();
+        let name = |machine| {
+            let path = create_note_on(machine, "daily", "x", dir.path(), false, false).unwrap();
+            path.file_name().unwrap().to_string_lossy().to_string()
+        };
+        let own = name(Some("laptop"));
+        assert!(own.ends_with("-laptop.md"), "{own}");
+        assert_eq!(name(None), own.replace("-laptop", ""));
     }
 
     #[test]

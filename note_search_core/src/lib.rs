@@ -9,6 +9,7 @@ mod email_reader;
 pub mod embeddings;
 mod image_metadata;
 pub mod jira;
+pub mod machines;
 pub mod markdown_parser;
 pub mod pdf_vision;
 pub mod query_builder;

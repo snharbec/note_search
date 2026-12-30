@@ -122,8 +122,14 @@ async fn open(
 }
 
 fn locate(db: &DatabaseService, filename: &str, original: bool) -> Result<PathBuf, Failure> {
+    // A conflict's copy isn't in the database.
+    let copy = || {
+        let copies = super::conflicts::all(db).ok()?;
+        Some(copies.into_iter().find(|c| c.copy == filename)?.copy_path)
+    };
     find(db, filename, original)
         .map_err(|e| failed(format!("Database error: {e}")))?
+        .or_else(copy)
         .filter(|path| path.exists())
         .ok_or((StatusCode::NOT_FOUND, "The file is no longer there".to_string()))
 }

@@ -131,6 +131,13 @@ enum Commands {
     /// List the data sources: name, directory and number of indexed notes
     Sources,
 
+    /// Print this computer's name for daily notes ([Machine] in the config file)
+    Machine,
+
+    /// List the copies Syncthing made of files changed on two computers,
+    /// each with the file it is a copy of
+    Conflicts,
+
     /// Import the markdown files, documents and images of all data sources into the database
     Import {
         /// Import only this directory instead of the configured data sources
@@ -534,6 +541,10 @@ fn main() {
         }
         Commands::Sources => {
             note_search::commands::sources::handle_sources(&database, &pick(&sources, selected));
+        }
+        Commands::Machine => note_search::commands::machines::handle_machine(),
+        Commands::Conflicts => {
+            note_search::commands::machines::handle_conflicts(&pick(&sources, selected));
         }
         Commands::Import {
             input,

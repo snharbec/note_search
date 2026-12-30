@@ -159,6 +159,8 @@ require("note_search").setup({
 - `<leader>Nne` - Open person picker
 - `<leader>Nnd` - Open department picker
 - `<leader>Nnt` - Open daily note picker
+- `:NoteSameDay` - Open the daily note another machine wrote on the day of this one
+- `:NoteConflicts` - Compare a file with the copy Syncthing made after a conflict
 
 **Search and Create Entities:**
 

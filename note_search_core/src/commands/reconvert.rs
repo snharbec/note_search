@@ -35,6 +35,9 @@ pub fn handle_reconvert(input: &str, use_vision: bool) {
         .filter(|e| e.file_type().is_file() && e.path().extension().is_some_and(|ext| ext == "md"))
     {
         let note_path = entry.path();
+        if crate::machines::is_left_out(note_path, input_path) {
+            continue;
+        }
 
         let content = match std::fs::read_to_string(note_path) {
             Ok(c) => c,
