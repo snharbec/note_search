@@ -1,7 +1,7 @@
 //! The data sources in the web page's preferences, kept in the config file.
 
 use crate::commands::import::{do_import_with_tracking, retry_missing_embeddings};
-use crate::commands::sources::note_counts;
+use crate::commands::sources::counts_and_opt_in;
 use crate::document_parser::find_program;
 use crate::sources::{self, Source, SourceEntry};
 use axum::{
@@ -29,6 +29,8 @@ pub struct SourceInfo {
     name: String,
     dir: String,
     code: bool,
+    /// Searched only if it is asked for.
+    mail: bool,
     count: i64,
     /// In the config file, so it can be changed here. Not so for
     /// NOTE_SEARCH_DIR, and for sources that are only in the database.
@@ -58,12 +60,13 @@ impl Preferences {
     }
 
     fn list(&self) -> Result<Vec<SourceInfo>, String> {
-        let counts = note_counts(Path::new(&self.database)).map_err(|e| e.to_string())?;
+        let (counts, opt_in) = counts_and_opt_in(Path::new(&self.database)).map_err(|e| e.to_string())?;
         let status = self.status.lock().unwrap();
-        let info = |name: &str, dir: String, code: bool, editable: bool| SourceInfo {
+        let info = |name: &str, dir: String, code: bool, mail: bool, editable: bool| SourceInfo {
             name: name.to_string(),
             dir,
             code,
+            mail,
             count: counts.iter().find(|(n, _)| n == name).map_or(0, |(_, count)| *count),
             editable,
             served: self.served.is_empty() || self.served.iter().any(|s| s == name),
@@ -73,7 +76,7 @@ impl Preferences {
         let mut list: Vec<SourceInfo> = configured
             .iter()
             .map(|s| {
-                let mut entry = info(&s.name, s.dir.display().to_string(), s.code, !s.is_default());
+                let mut entry = info(&s.name, s.dir.display().to_string(), s.code, s.mail, !s.is_default());
                 if entry.status.is_none() && !s.dir.is_dir() {
                     entry.status = Some("Directory missing".to_string());
                 }
@@ -82,7 +85,7 @@ impl Preferences {
             .collect();
         for (name, _) in &counts {
             if !configured.iter().any(|s| s.name == *name) {
-                list.push(info(name, String::new(), false, false));
+                list.push(info(name, String::new(), false, opt_in.contains(name), false));
             }
         }
         Ok(list)

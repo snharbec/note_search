@@ -1125,9 +1125,12 @@
         flex: 3 1 240px;
         width: auto;
       }
-      .source-form label {
+      .source-form select {
+        width: auto;
+        height: 34px;
         margin: 0;
-        white-space: nowrap;
+        padding: 4px 32px 4px 10px;
+        font-size: 13px;
       }
       .preferences .preferences-error {
         color: #dc2626;
@@ -1477,9 +1480,11 @@
           aria-label="Directory"
           required
         />
-        <label title="Index program files instead of notes and documents">
-          <input type="checkbox" name="code" /> Source code
-        </label>
+        <select name="kind" aria-label="Kind of files">
+          <option value="">Notes and documents</option>
+          <option value="code">Source code</option>
+          <option value="mail">Mail</option>
+        </select>
         <button>Add</button>
       </form>
       <p id="preferences-hint"></p>
@@ -2747,25 +2752,35 @@
       let sourceList = [];
       let sourcesPoll = null;
 
-      // Unticked sources are remembered, so that new ones are searched.
-      function sourcesOff() {
+      function storedNames(key) {
         try {
-          return new Set(JSON.parse(localStorage.getItem("ns-sources-off") || "[]"));
+          return new Set(JSON.parse(localStorage.getItem(key) || "[]"));
         } catch {
           return new Set();
         }
       }
-      function setSourceOff(name, off) {
-        const names = sourcesOff();
-        if (off) names.add(name);
-        else names.delete(name);
-        localStorage.setItem("ns-sources-off", JSON.stringify([...names]));
+      // Unticked sources are remembered, so that new ones are searched. Mail
+      // is only searched if it was ticked.
+      function sourcesOff() {
+        const off = storedNames("ns-sources-off");
+        const on = storedNames("ns-sources-on");
+        for (const s of sourceList) if (s.mail && !on.has(s.name)) off.add(s.name);
+        return off;
       }
-      // Names of the sources to search; null = all.
+      function setSourceOff(name, off) {
+        for (const [key, add] of [["ns-sources-off", off], ["ns-sources-on", !off]]) {
+          const names = storedNames(key);
+          if (add) names.add(name);
+          else names.delete(name);
+          localStorage.setItem(key, JSON.stringify([...names]));
+        }
+      }
+      // Names of the sources to search; null = all but mail.
       function selectedSources() {
         const off = sourcesOff();
         const names = sourceList.map((s) => s.name);
-        return names.some((n) => off.has(n)) ? names.filter((n) => !off.has(n)) : null;
+        const all = !sourceList.some((s) => s.mail || off.has(s.name));
+        return all ? null : names.filter((n) => !off.has(n));
       }
 
       // Whether this page is open on the computer the server runs on.
@@ -2863,7 +2878,7 @@
                   "span",
                   null,
                   el("span", { class: "source-name", text: s.name }),
-                  el("div", { class: "source-dir", text: s.code ? `${dir} (source code)` : dir }),
+                  el("div", { class: "source-dir", text: s.code ? `${dir} (source code)` : s.mail ? `${dir} (mail)` : dir }),
                 ),
               ),
               el("span", {
@@ -2882,7 +2897,7 @@
           const response = await fetch("/api/sources", {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(sources.map(({ name, dir, code }) => ({ name, dir, code }))),
+            body: JSON.stringify(sources.map(({ name, dir, code, mail }) => ({ name, dir, code, mail }))),
           });
           if (!response.ok) throw new Error(await response.text());
           await loadSources();
@@ -2911,9 +2926,10 @@
         e.preventDefault();
         const form = e.target;
         const name = form.elements.name.value.trim();
-        const added = { name, dir: form.elements.dir.value, code: form.elements.code.checked };
+        const kind = form.elements.kind.value;
+        const added = { name, dir: form.elements.dir.value, code: kind === "code", mail: kind === "mail" };
         if (await saveSources([...sourceList.filter((s) => s.editable), added])) {
-          setSourceOff(name, false); // it may have been removed before
+          setSourceOff(name, added.mail); // it may have been removed before
           form.reset();
           loadSources().catch(showSourceError);
         }

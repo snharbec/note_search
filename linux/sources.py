@@ -131,7 +131,7 @@ class SourcesWindow(Adw.ApplicationWindow):
             if error:
                 return saved(None, error)
             # The server replaces all sources by those it is sent.
-            keep = [{key: s[key] for key in ("name", "dir", "code")} for s in answer["sources"] if s["editable"]]
+            keep = [{key: s[key] for key in ("name", "dir", "code", "mail")} for s in answer["sources"] if s["editable"]]
             self._server.put("api/sources", keep + [{"name": name, "dir": directory}], saved)
 
         # Another program may have changed them since they were shown.

@@ -26,7 +26,7 @@ struct Cli {
 
     /// Use only these data sources (comma-separated names, see `sources`).
     ///
-    /// Searches cover all sources by default. For commands that write notes,
+    /// Searches cover all sources but mail by default. For commands that write notes,
     /// this is the source to write to (default: NOTE_SEARCH_DIR).
     #[arg(
         long = "source",

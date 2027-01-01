@@ -4,7 +4,7 @@
 use super::{preferences::is_local, preview};
 use crate::database_service::DatabaseService;
 use crate::document_parser::{find_program, is_document};
-use crate::sources::filter_sql;
+use crate::sources::named_filter_sql;
 use axum::{
     extract::{ConnectInfo, State},
     http::{HeaderMap, StatusCode},
@@ -142,7 +142,7 @@ fn find(db: &DatabaseService, filename: &str, original: bool) -> rusqlite::Resul
         .query_row(
             &format!(
                 "SELECT header_fields FROM markdown_data WHERE filename = ?1 AND {}",
-                filter_sql("filename", &db.sources)
+                named_filter_sql("filename", &db.sources)
             ),
             [filename],
             |row| row.get(0),

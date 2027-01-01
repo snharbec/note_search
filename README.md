@@ -745,7 +745,7 @@ Pages are rendered with `pdftoppm` (poppler) for PDFs and, for the other formats
 
 ##### Preferences
 
-*Edit data sources…* (or ⚙) lists the [data sources](#data-sources). Ticked ones are searched; the browser remembers that. Sources can also be added and removed there, which changes the `[Sources]` and `[Code]` sections of the config file; new ones are imported right away. This is only possible at `http://localhost:<port>` on the computer the server runs on, because the server listens on all network interfaces by default and a source makes a directory readable. A removed source's files stay in the database until `clear --source <name>`.
+*Edit data sources…* (or ⚙) lists the [data sources](#data-sources). Ticked ones are searched; the browser remembers that. [Mail](#mail) is not ticked at first. Sources can also be added and removed there, which changes the `[Sources]`, `[Code]` and `[Mail]` sections of the config file; new ones are imported right away. This is only possible at `http://localhost:<port>` on the computer the server runs on, because the server listens on all network interfaces by default and a source makes a directory readable. A removed source's files stay in the database until `clear --source <name>`.
 
 ##### Endpoints
 
@@ -798,7 +798,7 @@ open -a "Note Search"
 | `⌘←` | back, after following a link to another note in the preview |
 | `Esc` | close the suggestions, then the window |
 
-"Data Sources…" (also the gear in the window, or `⌘,`) lists the [data sources](#data-sources) and adds new ones: enter a name and choose a directory. It is written to the config file and scanned right away; `web --watch` then keeps it up to date. ⊖ removes a source from the config file; its files stay in the database until `clear --source <name>`. Adding sources with source code is possible in the [web page's preferences](#preferences).
+"Data Sources…" (also the gear in the window, or `⌘,`) lists the [data sources](#data-sources) and adds new ones: enter a name and choose a directory. It is written to the config file and scanned right away; `web --watch` then keeps it up to date. ⊖ removes a source from the config file; its files stay in the database until `clear --source <name>`. Adding sources with source code or mail is possible in the [web page's preferences](#preferences).
 
 If the server is not at `http://localhost:3000`: `defaults write com.note_search.quick server http://localhost:8080`, then restart the app.
 
@@ -884,11 +884,11 @@ A data source is a directory whose markdown files, [documents and images](#docum
 jira=~/Documents/jira
 ```
 
-`import` (also with `--watch`, and `web --watch`) indexes all sources into the one database, and searches cover all of them. `--source` limits any command to some of them:
+`import` (also with `--watch`, and `web --watch`) indexes all sources into the one database, and searches cover all of them except [mail](#mail). `--source` limits any command to some of them:
 
 ```bash
 note_search sources                                  # list name, directory, note count
-note_search notes --text alarm                       # all sources
+note_search notes --text alarm                       # all sources but mail
 note_search notes --text alarm --source jira         # only jira
 note_search todos --open --source notes,jira
 note_search import --source jira                     # re-import only jira
@@ -901,9 +901,9 @@ note_search clear --source jira                      # remove jira from the data
 - Results from `notes` show paths relative to `NOTE_SEARCH_DIR`; results from other sources always show absolute paths, so equal file names don't clash.
 - Names may contain letters, digits, `-` and `_`. Directories must be absolute or start with `~/`, and must not lie inside one another.
 - In a source named `jira`, very short sections are left out of the segment index, as for a `jira/` folder in your notes.
-- For a directory with source code, use the `[Code]` section instead, see [Source Code](#source-code).
+- For a directory with source code, use the `[Code]` section instead, see [Source Code](#source-code); for your mail program's mailboxes the `[Mail]` section, see [Mail](#mail).
 - After removing a source from the config, its notes stay in the database until you run `clear --source <name>`. If a source's directory is missing (e.g. an unmounted disk), import reports an error and keeps its notes.
-- `import --watch` reads the config once at start; restart it after changing `[Sources]` or `[Code]`. `web --watch` notices changes by itself.
+- `import --watch` reads the config once at start; restart it after changing `[Sources]`, `[Code]` or `[Mail]`. `web --watch` notices changes by itself.
 - Sources can also be added and removed in the [web page's preferences](#preferences), and in the quick search window ([macOS](#quick-search-window-macos), [Linux](#quick-search-window-linux); the one for Linux can only add).
 
 ### Attribute Mapping Configuration
@@ -1110,6 +1110,39 @@ note_search similar "open the database" --type note,project     # leave code out
 - Embeddings are computed after the files are imported, so text search works before similarity search does. `import --watch` and `web --watch` spend up to two minutes at a time on them.
 - Searches cover code like every other source. Use `--source` or `--type` to include or leave it out.
 
+### Mail
+
+Directories listed in the `[Mail]` section of the config file are data sources for the mails of a mail program:
+
+```ini
+[Mail]
+mail=~/Library/Mail
+```
+
+Mail is only searched if you ask for it: with `--source mail`, with `in:mail` in the web page, the quick search window and Emacs, or by ticking or selecting the source there. All other searches leave it out.
+
+```bash
+note_search search "offer for the antenna" --source mail
+note_search notes --source mail --query "from:jane@example.com invoice modified:<30d" --format "{updated} {title}"
+note_search notes --source notes,mail --text antenna
+```
+
+- Indexed are `.emlx`, `.eml` and `.msg` files, with the [attributes of emails](#documents-and-images). Attachments are not; their names are searchable.
+- Mailboxes for junk and deleted mails are left out, by their English and German names (`Junk`, `Spam`, `Trash`, `Deleted Items`, `Papierkorb`, ...).
+- `import` reads only new mails and removes deleted ones. If a mailbox can't be read, it stops with an error and removes nothing. To read all mails again, run `clear --source mail` first.
+- As with source code, embeddings are computed after the import. For a large mailbox that can take hours; you can stop and continue it.
+- The database contains the text of the mails, unencrypted.
+
+**Apple Mail:** macOS protects `~/Library/Mail`. Allow the program that runs the import *Full Disk Access* in System Settings > Privacy & Security: your terminal, or for a [background service](#running-as-a-macos-launchd-agent) the `note_search` binary (again after each update of it). Only mails that Mail has downloaded are found; see *Download Attachments* in the account's settings.
+
+**Outlook (Windows):** Outlook keeps its mails in a database, so [`windows/export-outlook.ps1`](windows/export-outlook.ps1) saves them as files first. Run it again, e.g. daily with the Task Scheduler, to add new mails and remove deleted ones:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File export-outlook.ps1 C:\Users\me\outlook-mail
+```
+
+Then add that directory to `[Mail]` (in WSL `outlook=/mnt/c/Users/me/outlook-mail`). The files include the attachments, so they need about as much space as the mailbox. The script needs the classic Outlook; the "new Outlook" can't be controlled by scripts.
+
 ### Documents and Images
 
 `import` also reads these files in the data sources, without changing them. Each becomes an entry like a note, so all searches find it by attribute, tag, text and similarity:
@@ -1119,7 +1152,7 @@ note_search similar "open the database" --type note,project     # leave code out
 | `.pdf`, `.docx`, `.doc` | `document` | Text (one section per PDF page or Word heading), title, author, subject, keywords |
 | `.xlsx`, `.xlsm`, `.xls`, `.ods` | `spreadsheet` | Cells, one section per 50 rows, up to 10,000 rows per sheet; for `.xlsx`/`.xlsm` also title, author, subject, keywords |
 | `.jpg`, `.png`, `.tif`, `.heic`, `.webp` | `image` | IPTC, XMP and EXIF metadata, not the picture itself |
-| `.eml`, `.msg` (Outlook) | `mail` | Text, subject, sender, recipients, names of the attachments |
+| `.eml`, `.emlx` (Apple Mail), `.msg` (Outlook) | `mail` | Text, subject, sender, recipients, names of the attachments |
 
 ```bash
 note_search notes --attributes type=image,city=Bergen   # by metadata
@@ -1712,12 +1745,13 @@ This is a two-crate Cargo workspace (see `Cargo.toml`):
   - `src/database_service.rs` - Shared database access layer used by both the CLI and the web server
   - `src/jira.rs` - JIRA API integration
   - `src/document_parser.rs` - Indexing of PDF, Word, Excel and image files
-  - `src/email_reader.rs` - `.eml` and `.msg` files for indexing
+  - `src/email_reader.rs` - `.eml`, `.emlx` and `.msg` files and mailboxes for indexing
   - `src/image_metadata.rs` - IPTC, XMP and EXIF metadata of images
   - `src/converter.rs` - Web page / document / email / message to markdown conversion
   - `src/web/` - Embedded `axum` web server (dashboard + JSON API)
 - `lua/note_search/` - Neovim plugin (Snacks picker integration); see `NEOVIM.md`
 - `emacs/note-search.el` - Emacs port of the Neovim plugin (consult pickers); see `EMACS.md`
+- `windows/export-outlook.ps1` - Saves the mails of Outlook as files for indexing; see [Mail](#mail)
 - `Cargo.toml` - Workspace manifest
 
 ### Dependencies

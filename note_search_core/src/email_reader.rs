@@ -1,19 +1,98 @@
-//! Reads emails saved as files: `.eml` (most mail clients) and `.msg`
-//! (Outlook). Used by `document_parser` to index them.
+//! Reads emails saved as files: `.eml` (most mail clients), `.emlx` (Apple
+//! Mail's own files) and `.msg` (Outlook). Used by `document_parser` to index
+//! them.
 
 use crate::document_parser::Metadata;
 use mail_parser::decoders::html::html_to_text;
 use mail_parser::MimeHeaders;
 use std::error::Error;
-use std::path::Path;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use walkdir::WalkDir;
+
+/// The mailboxes for junk and deleted mails, as [`mailbox_key`]s: in English
+/// and German, as mail servers name them. German umlauts are left out, or the
+/// letter without dots remains if the file system stores these separately.
+const LEFT_OUT: [&str; 18] = [
+    "junk",
+    "junkmail",
+    "junkemail",
+    "spam",
+    "bulkmail",
+    "trash",
+    "bin",
+    "deletedmessages",
+    "deleteditems",
+    "papierkorb",
+    "gelschteelemente",
+    "geloschteelemente",
+    "gelschteobjekte",
+    "geloschteobjekte",
+    "gelschtenachrichten",
+    "geloschtenachrichten",
+    "unerwnschtewerbung",
+    "unerwunschtewerbung",
+];
+
+/// The mailbox `Junk E-Mail.mbox` as `junkemail`.
+fn mailbox_key(directory: &str) -> String {
+    directory
+        .strip_suffix(".mbox")
+        .unwrap_or(directory)
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// The emails below `dir`, without junk and deleted ones. An error if not all
+/// of it can be read, as the missing ones would seem to be deleted.
+pub(crate) fn mail_files(dir: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    let entries = WalkDir::new(dir).into_iter().filter_entry(|e| {
+        let left_out = || LEFT_OUT.contains(&mailbox_key(&e.file_name().to_string_lossy()).as_str());
+        e.depth() == 0 || !e.file_type().is_dir() || !left_out()
+    });
+    let mut files = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => {
+                let extension = crate::document_parser::extension(entry.path());
+                if entry.file_type().is_file() && matches!(extension.as_str(), "eml" | "emlx" | "msg") {
+                    files.push(entry.into_path());
+                }
+            }
+            // Moved by the mail program in the meantime.
+            Err(e) if e.depth() > 0 && e.io_error().is_some_and(|e| e.kind() == ErrorKind::NotFound) => {}
+            Err(e) if cfg!(target_os = "macos") && e.io_error().is_some_and(|e| e.kind() == ErrorKind::PermissionDenied) => {
+                return Err(format!(
+                    "{e}. Allow this program (or the terminal it runs in) Full Disk Access \
+                     in System Settings > Privacy & Security"
+                )
+                .into())
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(files)
+}
 
 /// Metadata and text of the email at `path`.
 pub(crate) fn read(path: &Path, extension: &str) -> Result<(Metadata, String), Box<dyn Error>> {
     if extension == "msg" {
         Ok(read_outlook(&msg_parser::Outlook::from_path(path)?))
     } else {
-        read_eml(&std::fs::read(path)?)
+        let bytes = std::fs::read(path)?;
+        read_eml(if extension == "emlx" { emlx_message(&bytes)? } else { &bytes })
     }
+}
+
+/// An `.emlx` is the message, with its length in the line before and a
+/// property list with Mail's own data after it.
+fn emlx_message(bytes: &[u8]) -> Result<&[u8], Box<dyn Error>> {
+    let end = bytes.iter().position(|b| *b == b'\n').ok_or("not an Apple Mail file")?;
+    let length: usize = std::str::from_utf8(&bytes[..end])?.trim().parse()?;
+    let message = &bytes[end + 1..];
+    Ok(&message[..length.min(message.len())])
 }
 
 fn read_eml(bytes: &[u8]) -> Result<(Metadata, String), Box<dyn Error>> {
@@ -136,6 +215,27 @@ mod tests {
         assert_eq!(metadata["created"], ["2026-03-03T14:05:00+01:00"]);
         assert_eq!(metadata["attachments"], ["offer.pdf"]);
         assert_eq!(body.trim(), "See #42 and [[x]].");
+    }
+
+    #[test]
+    fn test_emlx() {
+        let emlx = format!("{:<10}\n{EML}<?xml version=\"1.0\"?><plist><dict/></plist>\n", EML.len());
+        assert_eq!(emlx_message(emlx.as_bytes()).unwrap(), EML.as_bytes());
+        // Cut off, and no `.emlx` at all.
+        assert_eq!(emlx_message(b"99\nSubject: x").unwrap(), b"Subject: x");
+        assert!(emlx_message(EML.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn test_mailbox_key() {
+        for name in ["Junk.mbox", "Junk E-Mail.mbox", "Deleted Messages.mbox", "Trash", "Gel\u{f6}schte Elemente.mbox",
+            "Gelo\u{308}schte Elemente.mbox"]
+        {
+            assert!(LEFT_OUT.contains(&mailbox_key(name).as_str()), "{name}");
+        }
+        for name in ["INBOX.mbox", "Sent Messages.mbox", "Junkers.mbox", "Messages"] {
+            assert!(!LEFT_OUT.contains(&mailbox_key(name).as_str()), "{name}");
+        }
     }
 
     #[test]

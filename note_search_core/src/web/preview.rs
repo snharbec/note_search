@@ -90,7 +90,7 @@ pub fn original(filename: &str, fields: &Value) -> Option<PathBuf> {
 
 /// All document types but mails.
 fn can_show(path: &Path) -> bool {
-    is_document(path) && !matches!(extension(path).as_str(), "eml" | "msg")
+    is_document(path) && !matches!(extension(path).as_str(), "eml" | "emlx" | "msg")
 }
 
 fn picture(path: &Path) -> Result<(&'static str, Vec<u8>), Box<dyn Error>> {

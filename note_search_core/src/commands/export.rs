@@ -69,7 +69,7 @@ fn resolve_filename(
     sources: &[String],
 ) -> Result<String, Box<dyn std::error::Error>> {
     let conn = crate::commands::open_db_with_schema(db_path)?;
-    let source_filter = crate::sources::filter_sql("filename", sources);
+    let source_filter = crate::sources::named_filter_sql("filename", sources);
 
     let exact: Option<String> = conn
         .query_row(

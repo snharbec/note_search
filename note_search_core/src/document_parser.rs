@@ -45,7 +45,7 @@ fn document_type(extension: &str) -> Option<&'static str> {
         "pdf" | "docx" | "doc" => Some("document"),
         "xlsx" | "xlsm" | "xls" | "ods" => Some("spreadsheet"),
         "jpg" | "jpeg" | "png" | "tif" | "tiff" | "heic" | "webp" => Some("image"),
-        "eml" | "msg" => Some("mail"),
+        "eml" | "emlx" | "msg" => Some("mail"),
         _ => None,
     }
 }

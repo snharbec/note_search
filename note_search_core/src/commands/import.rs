@@ -8,6 +8,7 @@ use crate::commands::browser_history;
 use crate::code_parser;
 use crate::commands::mapping::MappingConfig;
 use crate::document_parser;
+use crate::email_reader;
 use crate::machines::is_left_out;
 use crate::embeddings;
 use crate::markdown_parser;
@@ -52,7 +53,7 @@ pub fn handle_import(
             }
         }
     }
-    if sources.iter().any(|s| s.code) {
+    if sources.iter().any(|s| s.code || s.mail) {
         add_missing_embeddings(Path::new(db_path), None);
     }
     if failed {
@@ -189,6 +190,10 @@ pub fn do_import_with_tracking(
     }
 
     let mut conn = crate::commands::open_db_with_schema(db_path)?;
+    crate::sources::mark_opt_in(&conn, source)?;
+    if source.mail {
+        return import_mail(source, &mut conn, progress);
+    }
 
     // Before the "nothing changed" early return, so deleting a note alone
     // is noticed. Forget deleted files too: one restored with its old mtime
@@ -344,11 +349,69 @@ fn import_code(
     Ok(count)
 }
 
+/// Mails written per transaction, so that a long first import can be stopped
+/// and continued, and others can write to the database meanwhile.
+const MAIL_BATCH: usize = 500;
+
+/// The part of `do_import_with_tracking` for a source with mails. Only new
+/// ones are read: a mailbox can have very many, and mails don't change.
+fn import_mail(
+    source: &Source,
+    conn: &mut rusqlite::Connection,
+    progress: bool,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let mut files: HashMap<String, PathBuf> = email_reader::mail_files(&source.dir)?
+        .into_iter()
+        .map(|path| (path.to_string_lossy().to_string(), path))
+        .collect();
+    let imported: Vec<String> = conn
+        .prepare("SELECT filename FROM markdown_data WHERE source = ?1")?
+        .query_map([&source.name], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let tx = conn.transaction()?;
+    for filename in imported {
+        if files.remove(&filename).is_none() {
+            markdown_parser::delete_note_rows(&tx, &filename)?;
+        }
+    }
+    tx.commit()?;
+
+    let mapping_config = MappingConfig::load();
+    let bar = progress.then(|| progress_bar(files.len()));
+    let files: Vec<PathBuf> = files.into_values().collect();
+    let mut count = 0;
+    for batch in files.chunks(MAIL_BATCH) {
+        let tx = conn.transaction()?;
+        for path in batch {
+            if let Some(bar) = &bar {
+                bar.inc(1);
+            }
+            // Moved in the meantime, or not readable now: later, as what is
+            // in the database isn't read again.
+            if fs::File::open(path).is_err() {
+                continue;
+            }
+            match document_parser::parse_document(path, source, &mapping_config) {
+                Ok(data) => {
+                    markdown_parser::write_code_to_sqlite_with_conn(&data, &source.name, &tx)?;
+                    count += 1;
+                }
+                Err(e) => eprintln!("Warning: cannot read {}: {}", path.display(), e),
+            }
+        }
+        tx.commit()?;
+    }
+    if let Some(bar) = &bar {
+        bar.finish_and_clear();
+    }
+    Ok(count)
+}
+
 /// Longest time a watch loop spends on embeddings before it looks for
 /// changed files again.
 const EMBEDDING_TIME: Duration = Duration::from_secs(120);
 
-/// Compute the embeddings an import left out: those of code, and any it
+/// Compute the embeddings an import left out: those of code and mail, and any it
 /// couldn't get, e.g. because Ollama was unreachable. For watch loops: the
 /// files themselves are not imported again until they change.
 pub fn retry_missing_embeddings(db_path: &Path) {
@@ -539,6 +602,73 @@ mod tests {
         fs::write(notes.join(format!("{copy}.png")), "x").unwrap();
         import();
         assert_eq!(note_count(&db), 1);
+    }
+
+    #[test]
+    fn test_mail() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = dir.path().join("db.sqlite");
+        let mail = dir.path().join("Mail");
+        let write = |file: &str, subject: &str| {
+            let path = mail.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let message = format!("From: Ann <ann@example.com>\r\nSubject: {subject}\r\n\r\nalarm #tag\r\n");
+            fs::write(path, format!("{}\n{message}<plist/>", message.len())).unwrap();
+        };
+        write("V10/A/INBOX.mbox/B/Data/Messages/1.emlx", "First");
+        write("V10/A/INBOX.mbox/B/Data/Messages/2.partial.emlx", "Second");
+        write("V10/A/INBOX.mbox/B/Data/Attachments/1/2/offer.pdf", "x");
+        write("V10/A/Junk.mbox/B/Data/Messages/3.emlx", "Junk");
+        write("V10/A/Deleted Messages.mbox/B/Data/Messages/4.emlx", "Deleted");
+        let source = Source::mail("mail", &mail);
+        let import = || do_import_with_tracking(&source, &db, &mut HashMap::new(), false);
+        let titles = |sources: &[&str]| {
+            let sources: Vec<String> = sources.iter().map(|s| s.to_string()).collect();
+            let criteria = crate::SearchCriteria {
+                database_path: db.to_str().unwrap().to_string(),
+                text: Some("alarm".to_string()),
+                ..Default::default()
+            };
+            let service = crate::DatabaseService::new(db.to_str().unwrap()).with_sources(&sources);
+            let mut titles: Vec<String> =
+                service.search_notes(&criteria).unwrap().into_iter().filter_map(|n| n.title).collect();
+            titles.sort();
+            titles
+        };
+
+        assert_eq!(import().unwrap(), 2);
+        assert_eq!(titles(&["mail"]), ["First", "Second"]);
+        // Only searched if it is named, also if it is no longer configured.
+        assert!(titles(&[]).is_empty());
+        assert!(titles(&["notes"]).is_empty());
+
+        // Only new ones are read, e.g. not one that was marked as read.
+        write("V10/A/INBOX.mbox/B/Data/Messages/1.emlx", "Changed");
+        write("V10/A/INBOX.mbox/B/Data/Messages/5.emlx", "Third");
+        assert_eq!(import().unwrap(), 1);
+        assert_eq!(titles(&["mail"]), ["First", "Second", "Third"]);
+
+        // Deleted in the mail program.
+        let messages = mail.join("V10/A/INBOX.mbox/B/Data/Messages");
+        fs::rename(messages.join("5.emlx"), mail.join("V10/A/Junk.mbox/B/Data/Messages/5.emlx")).unwrap();
+        assert_eq!(import().unwrap(), 0);
+        assert_eq!(titles(&["mail"]), ["First", "Second"]);
+
+        // Without the permission to read them, they don't count as deleted.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let allow = |mode| fs::set_permissions(&messages, fs::Permissions::from_mode(mode)).unwrap();
+            allow(0o000);
+            let result = import();
+            allow(0o755);
+            assert!(result.is_err());
+            assert_eq!(titles(&["mail"]), ["First", "Second"]);
+        }
+
+        // Moved to [Sources]: like any other.
+        do_import_with_tracking(&Source::new("mail", &mail), &db, &mut HashMap::new(), false).unwrap();
+        assert!(!titles(&[]).is_empty());
     }
 
     #[test]
