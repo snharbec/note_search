@@ -175,7 +175,8 @@ pub fn get_all_attributes(
 
     let mut stmt = conn.prepare(&format!(
         "SELECT DISTINCT header_fields FROM markdown_data WHERE header_fields IS NOT NULL AND {}",
-        crate::sources::filter_sql("filename", sources)
+        // Also those that only mails have, to complete `from:` and the like.
+        crate::sources::named_filter_sql("filename", sources)
     ))?;
 
     let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;

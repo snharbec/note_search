@@ -56,6 +56,12 @@ struct Completion: Equatable {
         typed = text.substring(with: range)
     }
 
+    /// The sources typed with `in:`, separated by commas; nil if there are none.
+    static func sources(in query: String) -> String? {
+        let found = query.matches(of: /(?:^|\s)in:(\S+)/).map { String($0.1) }
+        return found.isEmpty ? nil : found.joined(separator: ",")
+    }
+
     private static func attribute(in word: String, _ names: [String]) -> String? {
         guard let match = word.wholeMatch(of: /([^:"]+):(?![:\/]).*/) else { return nil }
         return names.first { $0.caseInsensitiveCompare(String(match.1)) == .orderedSame }

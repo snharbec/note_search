@@ -59,6 +59,8 @@ struct NoteParams {
 #[derive(Deserialize)]
 struct AttributeValuesParams {
     key: String,
+    /// The sources that are searched, as for `/api/find`.
+    sources: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -533,6 +535,9 @@ async fn attribute_values_handler(
     State(db_service): State<Arc<DatabaseService>>,
     Query(params): Query<AttributeValuesParams>,
 ) -> Result<Json<ValuesResponse>, (StatusCode, String)> {
+    let Some(db_service) = limit_sources(&db_service, params.sources.as_deref()) else {
+        return Ok(Json(ValuesResponse { values: Vec::new() }));
+    };
     let field = format!("attr:{}", params.key);
     let values =
         crate::commands::metadata::get_unique_values(Path::new(&db_service.database_path), &field, &db_service.sources)

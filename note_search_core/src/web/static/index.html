@@ -1733,17 +1733,22 @@
           console.error("loadAutocompleteData failed:", e);
         }
       }
+      // The values in the sources that are searched: those typed with `in:`,
+      // else the ticked ones.
       async function fetchAttributeValues(key) {
-        if (attributeValueCache[key]) return attributeValueCache[key];
+        const typed = searchMode === "query" ? [] : [...$("#search").value.matchAll(/(?:^|\s)in:(\S+)/g)];
+        const sources = typed.length ? typed.map((found) => found[1]) : selectedSources();
+        const params = new URLSearchParams({ key });
+        if (sources) params.set("sources", sources.join(","));
+        const url = `/api/attribute-values?${params}`;
+        if (attributeValueCache[url]) return attributeValueCache[url];
         try {
-          const resp = await fetch(
-            `/api/attribute-values?key=${encodeURIComponent(key)}`,
-          ).then((r) => r.json());
-          attributeValueCache[key] = resp.values || [];
+          const resp = await fetch(url).then((r) => r.json());
+          attributeValueCache[url] = resp.values || [];
         } catch (e) {
-          attributeValueCache[key] = [];
+          attributeValueCache[url] = [];
         }
-        return attributeValueCache[key];
+        return attributeValueCache[url];
       }
 
       // ---------- Autocomplete UI ----------
@@ -2025,12 +2030,9 @@
           }
         }
         else if (ctx.kind === "attr-value") {
-          source = attributeValueCache[ctx.key];
-          if (!source) {
-            source = await fetchAttributeValues(ctx.key);
-            // The user may have kept typing (or blurred) while this awaited.
-            if (document.activeElement !== input) return;
-          }
+          source = await fetchAttributeValues(ctx.key);
+          // The user may have kept typing (or blurred) while this awaited.
+          if (document.activeElement !== input || input.value !== typed) return;
         }
 
         autoCtx = ctx;

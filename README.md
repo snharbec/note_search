@@ -1162,12 +1162,12 @@ Then add that directory to `[Mail]` (in WSL `outlook=/mnt/c/Users/me/outlook-mai
 note_search notes --attributes type=image,city=Bergen   # by metadata
 note_search notes --tags harbour                        # by keyword
 note_search search "detection threshold"                # by text and meaning
-note_search notes --attributes from=jane@example.com    # mails by address or name
+note_search notes --attributes from=jane@example.com    # mails by address or name, or a part of it
 note_search values attr:format                          # which kinds there are
 ```
 
 - Attributes: `type`, `format` (the extension), `title`, `keywords`, `created`, `updated`; documents also `author` and `subject`; images also `headline`, `caption`, `creator`, `credit`, `copyright`, `city`, `state`, `country`, `location`, `instructions`, `date_created` and `camera`. A field found in several blocks is taken from IPTC, then XMP, then EXIF.
-- Emails have the attributes `title` (the subject), `from`, `to`, `cc` (names and addresses as separate values), `attachments` and, as `created` and `updated`, the date they were sent. The content of attachments is not searchable; save an attachment as a file to index it.
+- Emails have the attributes `title` (the subject), `from`, `to`, `cc` (names and addresses as separate values; for these three, a part is enough in all searches: `from:jane`), `attachments` and, as `created` and `updated`, the date they were sent. The content of attachments is not searchable; save an attachment as a file to index it.
 - Keywords are also tags, in lowercase and with `-` for spaces. Text in a document that looks like a tag, todo or link is not treated as one.
 - The file name is always searchable. It is all there is for an image without metadata or a scanned PDF without text.
 - A file is skipped while a note in the same directory names it in `source:`, as `convert` writes it.
