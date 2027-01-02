@@ -8,14 +8,15 @@ from pathlib import Path
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Gtk4LayerShell, Pango
 
 from completion import FILE_TIMES, complete, typed_sources
-from pictures import CSS as PICTURE_CSS, picture
+from pictures import COLUMNS, CSS as PICTURE_CSS, picture
 from preview import Preview
 
 WIDTH, HEIGHT = 980, 620
 SUGGESTION_HEIGHT = 26
-COLUMNS = 3
 # Exists if the results are pictures in columns instead of a list.
 IN_PICTURES = Path(GLib.get_user_config_dir()) / "note-search-quick" / "pictures"
+# Holds the number of columns.
+PICTURE_COLUMNS = IN_PICTURES.with_name("picture-columns")
 
 CSS = """
 window.quick-search { background: none; box-shadow: none; }
@@ -74,6 +75,14 @@ def marked(text, query, color):
     return result
 
 
+def saved_columns():
+    try:
+        columns = int(PICTURE_COLUMNS.read_text())
+    except (OSError, ValueError):
+        return 3
+    return columns if columns in COLUMNS else 3
+
+
 def label(text="", *classes, **properties):
     return Gtk.Label(label=text, css_classes=list(classes), xalign=0, **properties)
 
@@ -88,6 +97,7 @@ class SearchWindow(Gtk.ApplicationWindow):
         self._message = None
         self._in_names = False
         self._in_pictures = IN_PICTURES.exists()
+        self._columns = saved_columns()
         self._loading = Gio.Cancellable()  # cancels loading the pictures
         self._timer = 0
         self._searching = None  # cancels the running search
@@ -136,14 +146,14 @@ class SearchWindow(Gtk.ApplicationWindow):
 
         self._list = Gtk.ListBox(can_focus=False, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
         self._grid = Gtk.FlowBox(can_focus=False, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8,
-                                 homogeneous=True, min_children_per_line=COLUMNS, max_children_per_line=COLUMNS,
-                                 row_spacing=2, column_spacing=2)
+                                 homogeneous=True, row_spacing=2, column_spacing=2)
         self._empty = label("", "dim-label", margin_top=40, wrap=True, justify=Gtk.Justification.CENTER)
         self._empty.set_xalign(0.5)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         content.append(self._empty)
         content.append(self._list)
         content.append(self._grid)
+        self._show_columns()
         self._results = Gtk.ScrolledWindow(child=content, width_request=430, can_focus=False,
                                            hscrollbar_policy=Gtk.PolicyType.NEVER)
         middle = Gtk.Box(vexpand=True)
@@ -152,8 +162,15 @@ class SearchWindow(Gtk.ApplicationWindow):
 
         self._error = label("", "error", "caption", hexpand=True, ellipsize=Pango.EllipsizeMode.END)
         self._tab_hint = label("", "caption", "dim-label")
+        # To the right is larger.
+        self._size = Gtk.Scale(adjustment=Gtk.Adjustment(lower=COLUMNS[0], upper=COLUMNS[-1], step_increment=1),
+                               round_digits=0, width_request=100, can_focus=False, valign=Gtk.Align.CENTER,
+                               tooltip_text="Size of the pictures (Ctrl++ Ctrl+−)")
+        self._size.set_value(COLUMNS[0] + COLUMNS[-1] - self._columns)
+        self._size.connect("value-changed", lambda size: self._resize(
+            COLUMNS[0] + COLUMNS[-1] - round(size.get_value())))
         bottom = Gtk.Box(spacing=18, margin_start=18, margin_end=18, height_request=30)
-        for child in (self._error, label("↩ Open", "caption", "dim-label"),
+        for child in (self._error, self._size, label("↩ Open", "caption", "dim-label"),
                       label("Ctrl+↩ Show in folder", "caption", "dim-label"), self._tab_hint):
             bottom.append(child)
 
@@ -265,6 +282,10 @@ class SearchWindow(Gtk.ApplicationWindow):
             self._edit_sources()
         elif key == Gdk.KEY_p and control:
             self._toggle_pictures()
+        elif key in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add) and control and self._in_pictures:
+            self._size.set_value(self._size.get_value() + 1)
+        elif key in (Gdk.KEY_minus, Gdk.KEY_KP_Subtract) and control and self._in_pictures:
+            self._size.set_value(self._size.get_value() - 1)
         else:
             return False
         return True
@@ -331,7 +352,7 @@ class SearchWindow(Gtk.ApplicationWindow):
         self._preview.show(self._matches[self._selected] if row else None, self._field.get_text())
 
     def _move_row(self, step):
-        columns = COLUMNS if self._in_pictures else 1
+        columns = self._columns if self._in_pictures else 1
         selected = self._selected + step * columns
         # The last row may be shorter.
         if 0 <= selected and selected // columns <= (len(self._matches) - 1) // columns:
@@ -347,6 +368,23 @@ class SearchWindow(Gtk.ApplicationWindow):
         self._update_mode()
         self._update_results()
         self._select(self._selected)
+
+    def _resize(self, columns):
+        if columns == self._columns:
+            return
+        self._columns = columns
+        PICTURE_COLUMNS.parent.mkdir(parents=True, exist_ok=True)
+        PICTURE_COLUMNS.write_text(str(columns))
+        self._show_columns()
+        self._update_results()
+        self._select(self._selected)
+
+    def _show_columns(self):
+        self._grid.set_css_classes([f"columns-{self._columns}"])
+        # The smaller number first: it may not be above the other one.
+        self._grid.set_min_children_per_line(1)
+        self._grid.set_max_children_per_line(self._columns)
+        self._grid.set_min_children_per_line(self._columns)
 
     def _open(self, reveal=False):
         if self._searching:
@@ -385,7 +423,7 @@ class SearchWindow(Gtk.ApplicationWindow):
         self._grid.set_visible(self._in_pictures)
         if self._in_pictures:
             for index, match in enumerate(self._matches):
-                child = Gtk.FlowBoxChild(child=picture(match, self._server, self._loading))
+                child = Gtk.FlowBoxChild(child=picture(match, self._server, self._loading, self._columns))
                 child.add_controller(self._click(index))
                 self._grid.append(child)
             return
@@ -431,6 +469,7 @@ class SearchWindow(Gtk.ApplicationWindow):
     def _update_mode(self):
         self._field.set_placeholder_text("Search file names" if self._in_names else "Search notes")
         self._mode.set_label("Names" if self._in_names else "Content")
+        self._size.set_visible(self._in_pictures)
         self._view.set_icon_name("view-list-symbolic" if self._in_pictures else "view-grid-symbolic")
         self._view.set_tooltip_text("List (Ctrl+P)" if self._in_pictures else "Pictures (Ctrl+P)")
         self._tab_hint.set_label("⇥ Complete" if self._suggestions else "⇥ Content or names")
