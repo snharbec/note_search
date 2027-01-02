@@ -126,13 +126,11 @@ impl QueryBuilder {
         self
     }
 
-    /// Only return results from the named data sources (empty = all). Every
-    /// query built here joins `markdown_data m`.
+    /// Only return results from the named data sources (empty = all but the
+    /// opt-in ones). Every query built here joins `markdown_data m`.
     pub fn with_sources(mut self, sources: &[String]) -> Self {
-        if !sources.is_empty() {
-            self.conditions
-                .push(crate::sources::filter_sql("m.filename", sources));
-        }
+        self.conditions
+            .push(crate::sources::filter_sql("m.filename", sources));
         self
     }
 

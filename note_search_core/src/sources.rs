@@ -3,8 +3,9 @@
 //!
 //! `NOTE_SEARCH_DIR` is the built-in source `notes`. Others come from the
 //! `[Sources]` section of the config file (`jira=~/Documents/jira`), and
-//! from `[Code]` for directories with source code. All of them share one
-//! database; `markdown_data.source` says which one a note belongs to.
+//! from `[Code]` for directories with source code and `[Mail]` for mailboxes.
+//! All of them share one database; `markdown_data.source` says which one a
+//! note belongs to. Mail is only searched if its source is named.
 
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,8 @@ pub struct Source {
     pub dir: PathBuf,
     /// Index source code (see `code_parser`) instead of notes and documents.
     pub code: bool,
+    /// Index the emails of a mail program (see `email_reader`) only.
+    pub mail: bool,
 }
 
 impl Source {
@@ -26,12 +29,20 @@ impl Source {
             name: name.to_string(),
             dir: dir.into(),
             code: false,
+            mail: false,
         }
     }
 
     pub fn code(name: &str, dir: impl Into<PathBuf>) -> Self {
         Source {
             code: true,
+            ..Source::new(name, dir)
+        }
+    }
+
+    pub fn mail(name: &str, dir: impl Into<PathBuf>) -> Self {
+        Source {
+            mail: true,
             ..Source::new(name, dir)
         }
     }
@@ -95,6 +106,15 @@ pub struct SourceEntry {
     pub dir: String,
     #[serde(default)]
     pub code: bool,
+    #[serde(default)]
+    pub mail: bool,
+}
+
+/// The config file's sections with sources.
+const SECTIONS: [&str; 3] = ["[Sources]", "[Code]", "[Mail]"];
+
+fn section_of(code: bool, mail: bool) -> &'static str {
+    SECTIONS[if code { 1 } else if mail { 2 } else { 0 }]
 }
 
 /// Make `entries` the sources of the config file and return those that are
@@ -134,7 +154,7 @@ fn replace_sources(config: &str, entries: &[SourceEntry]) -> Result<String, Stri
     let mut wanted: Vec<(Source, String)> = Vec::new();
     for entry in entries {
         let line = format!("{}={}", entry.name.trim(), entry.dir.trim());
-        let section = if entry.code { "[Code]" } else { "[Sources]" };
+        let section = section_of(entry.code, entry.mail);
         // Exactly one source: neither a comment nor several lines.
         match parse_sources(&format!("{section}\n{line}"))?.as_slice() {
             [source] if !line.contains(char::is_control) => wanted.push((source.clone(), line)),
@@ -149,7 +169,7 @@ fn replace_sources(config: &str, entries: &[SourceEntry]) -> Result<String, Stri
         let trimmed = line.trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             section = trimmed;
-        } else if matches!(section, "[Sources]" | "[Code]") {
+        } else if SECTIONS.contains(&section) {
             if let [source] = parse_sources(&format!("{section}\n{trimmed}"))?.as_slice() {
                 match wanted.iter().position(|(s, _)| s == source) {
                     Some(index) => wanted.remove(index),
@@ -160,7 +180,7 @@ fn replace_sources(config: &str, entries: &[SourceEntry]) -> Result<String, Stri
         lines.push(line.to_string());
     }
     for (source, line) in wanted {
-        let section = if source.code { "[Code]" } else { "[Sources]" };
+        let section = section_of(source.code, source.mail);
         match lines.iter().position(|l| l.trim() == section) {
             Some(start) => {
                 // After the section's last line, before the blank ones.
@@ -196,7 +216,7 @@ fn parse_sources(config: &str) -> Result<Vec<Source>, String> {
             section = line;
             continue;
         }
-        if !matches!(section, "[Sources]" | "[Code]") || line.starts_with(';') || line.starts_with('#') {
+        if !SECTIONS.contains(&section) || line.starts_with(';') || line.starts_with('#') {
             continue;
         }
         let Some((name, dir)) = line.split_once('=') else {
@@ -230,6 +250,7 @@ fn parse_sources(config: &str) -> Result<Vec<Source>, String> {
         }
         sources.push(Source {
             code: section == "[Code]",
+            mail: section == "[Mail]",
             ..Source::new(name, expanded)
         });
     }
@@ -274,9 +295,41 @@ pub fn for_input(input: &str, configured: &[Source]) -> Source {
 pub const NOT_CODE_SQL: &str =
     "(json_extract(header_fields, '$.type') IS NOT 'code' OR json_extract(header_fields, '$.language') IS NULL)";
 
+/// Note in the database whether `source` is searched only if it is named. Kept
+/// there as its mails stay after it is removed from the config file.
+pub fn mark_opt_in(conn: &rusqlite::Connection, source: &Source) -> rusqlite::Result<()> {
+    if opt_in(conn)?.contains(&source.name) != source.mail {
+        let sql = if source.mail {
+            "INSERT OR IGNORE INTO opt_in_sources (name) VALUES (?1)"
+        } else {
+            "DELETE FROM opt_in_sources WHERE name = ?1"
+        };
+        conn.execute(sql, [&source.name])?;
+    }
+    Ok(())
+}
+
+/// The names of the sources that are searched only if they are named.
+pub fn opt_in(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<String>> {
+    conn.prepare("SELECT name FROM opt_in_sources")?
+        .query_map([], |row| row.get(0))?
+        .collect()
+}
+
 /// SQL condition restricting filename column `col` to notes from the named
-/// sources; always true when `sources` is empty (= all sources).
+/// sources; when `sources` is empty, to those of all but the opt-in ones.
 pub fn filter_sql(col: &str, sources: &[String]) -> String {
+    if sources.is_empty() {
+        return format!(
+            "{col} NOT IN (SELECT filename FROM markdown_data WHERE source IN (SELECT name FROM opt_in_sources))"
+        );
+    }
+    named_filter_sql(col, sources)
+}
+
+/// Like [`filter_sql`], for files that are asked for by name: really all
+/// sources when `sources` is empty.
+pub fn named_filter_sql(col: &str, sources: &[String]) -> String {
     if sources.is_empty() {
         return "1 = 1".to_string();
     }
@@ -322,11 +375,26 @@ mod tests {
     }
 
     #[test]
+    fn test_mail_sources() {
+        let config = "[Mail]\nmail=/m\n\n[Sources]\na=/a\n";
+        assert_eq!(parse_sources(config).unwrap(), vec![Source::mail("mail", "/m"), Source::new("a", "/a")]);
+        let entry = |name: &str, dir: &str, mail: bool| SourceEntry {
+            name: name.to_string(),
+            dir: dir.to_string(),
+            code: false,
+            mail,
+        };
+        let entries = [entry("mail", "/m", true), entry("work", "/w", true)];
+        assert_eq!(replace_sources(config, &entries).unwrap(), "[Mail]\nmail=/m\nwork=/w\n\n[Sources]\n");
+    }
+
+    #[test]
     fn test_replace_sources() {
         let entry = |name: &str, dir: &str, code: bool| SourceEntry {
             name: name.to_string(),
             dir: dir.to_string(),
             code,
+            mail: false,
         };
         let home = std::env::var("HOME").unwrap();
         let config = "[Mapping]\na=b\n\n[Sources]\n; mine\njira = ~/jira\nold=/old\n\n[Tags]\nx=y\n";

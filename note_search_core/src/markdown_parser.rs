@@ -1288,6 +1288,9 @@ pub fn init_database_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()>
         [],
     )?;
 
+    // Sources that searches leave out unless they are named (`sources.rs`).
+    conn.execute("CREATE TABLE IF NOT EXISTS opt_in_sources (name TEXT PRIMARY KEY)", [])?;
+
     // Normalized tag/link junction tables, queried instead of the JSON
     // `tags`/`links` columns above (which remain for output/--format use).
     conn.execute(
@@ -1651,8 +1654,8 @@ pub fn write_document_to_sqlite_with_conn(
 }
 
 /// Same as [`write_document_to_sqlite_with_conn`], but leaves embeddings of
-/// new text to `import::add_missing_embeddings`: a repository can need
-/// thousands, too many to hold a transaction for.
+/// new text to `import::add_missing_embeddings`: a repository or mailbox can
+/// need thousands, too many to hold a transaction for.
 pub fn write_code_to_sqlite_with_conn(
     data: &MarkdownData,
     source: &str,

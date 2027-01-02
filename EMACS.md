@@ -129,7 +129,7 @@ than `in:`.
 
 `note-search-select-sources` and `note-search-select-types` limit all searches (notes, todos,
 segments, best matches) until you change them again. Separate several choices with commas; `*all*`
-removes the limit. Prompts show what is active: `Note [jira; document, image]: `.
+removes the limit. Mail (the config's `[Mail]` sources) is only searched if it is chosen. Prompts show what is active: `Note [jira; document, image]: `.
 
 With a prefix argument, a search first asks for the sources and searches those just this
 once; the selected sources stay as they are. That works for all commands above that search notes,

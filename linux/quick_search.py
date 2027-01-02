@@ -40,7 +40,7 @@ window.quick-search { background: none; box-shadow: none; }
 
 # Documents and images open in their own program, everything else in Emacs.
 DOCUMENTS = ("pdf", "docx", "doc", "xlsx", "xlsm", "xls", "ods", "jpg", "jpeg", "png", "tif", "tiff", "heic",
-             "webp", "eml", "msg")
+             "webp", "eml", "emlx", "msg")
 
 
 def is_document(filename):

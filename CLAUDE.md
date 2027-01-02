@@ -124,7 +124,7 @@ imports. `commands/mapping.rs` applies the INI-based attribute-name unification 
 (`~/.config/note_search/config`, or `NOTE_SEARCH_CONFIG`) during import.
 
 `document_parser.rs` turns PDF, Word, Excel, image (`image_metadata.rs`: IPTC/XMP/EXIF) and email
-files (`email_reader.rs`: `.eml`, `.msg`) into
+files (`email_reader.rs`: `.eml`, `.emlx`, `.msg`) into
 the same `MarkdownData`. Their text is not markdown, so it must not go through the tag/todo/link
 extraction; they are written with `write_document_to_sqlite_with_conn`. `do_import_with_tracking`
 imports them after the notes and skips files that a note next to them names in `source:`.
@@ -132,6 +132,11 @@ imports them after the notes and skips files that a note next to them names in `
 `code_parser.rs` does the same for sources from the config's `[Code]` section (`Source::code`), which
 hold source code only. Queries that treat rows as notes with a name need `sources::NOT_CODE_SQL`.
 Code is written without embeddings; `import::add_missing_embeddings` fills them in afterwards.
+
+Sources from `[Mail]` (`Source::mail`) hold emails only (`import_mail`) and are opt-in: the table
+`opt_in_sources` names them, and `sources::filter_sql` leaves them out unless they are named. Use
+`named_filter_sql` where a file is asked for by name. Clients that save the source list must send
+`code` and `mail` back. `windows/export-outlook.ps1` exports Outlook's mails for such a source.
 
 ### Other integrations
 

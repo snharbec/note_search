@@ -22,7 +22,7 @@ function M.setup(opts)
 	M.config = vim.tbl_deep_extend("force", M.config, opts or {})
 end
 
-local external_files = { pdf = true, docx = true, doc = true, xlsx = true, xlsm = true, xls = true, ods = true, eml = true, msg = true }
+local external_files = { pdf = true, docx = true, doc = true, xlsx = true, xlsm = true, xls = true, ods = true, eml = true, emlx = true, msg = true }
 for _, ext in ipairs({ "jpg", "jpeg", "png", "tif", "tiff", "heic", "webp" }) do
 	external_files[ext] = true
 end

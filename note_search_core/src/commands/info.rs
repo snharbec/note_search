@@ -181,7 +181,7 @@ fn search_filename_matches(
     let conn = crate::commands::open_db_with_schema(db_path)?;
     let mut stmt = conn.prepare(&format!(
         "SELECT filename FROM markdown_data WHERE (filename = ? OR filename LIKE ?) AND {}",
-        crate::sources::filter_sql("filename", sources)
+        crate::sources::named_filter_sql("filename", sources)
     ))?;
     let pattern = format!("%/{}", filename);
     let rows = stmt.query_map([filename, &pattern], |row| row.get(0))?;
@@ -211,7 +211,7 @@ fn get_note_info(
     let conn = crate::commands::open_db_with_schema(db_path)?;
     let mut stmt = conn.prepare(&format!(
         "SELECT filename, title, created, updated, header_fields, links, tags FROM markdown_data WHERE filename = ? AND {}",
-        crate::sources::filter_sql("filename", sources)
+        crate::sources::named_filter_sql("filename", sources)
     ))?;
 
     let mut rows = stmt.query([filename])?;

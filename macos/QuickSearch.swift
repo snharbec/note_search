@@ -30,7 +30,7 @@ struct Match: Decodable, Identifiable {
     /// Documents and images open in their own program, everything else in Emacs.
     static func isDocument(_ filename: String) -> Bool {
         ["pdf", "docx", "doc", "xlsx", "xlsm", "xls", "ods", "jpg", "jpeg", "png", "tif", "tiff", "heic",
-         "webp", "eml", "msg"]
+         "webp", "eml", "emlx", "msg"]
             .contains((filename as NSString).pathExtension.lowercased())
     }
 }
@@ -45,14 +45,16 @@ struct DataSource: Decodable {
         let name: String
         let dir: String
         let code: Bool
+        let mail: Bool
     }
     let name: String
     let dir: String
     let code: Bool
+    let mail: Bool
     let count: Int
     let editable: Bool
     let status: String?
-    var entry: Entry { Entry(name: name, dir: dir, code: code) }
+    var entry: Entry { Entry(name: name, dir: dir, code: code, mail: mail) }
 }
 
 struct DataSources: Decodable {

@@ -68,7 +68,8 @@
   :type '(choice (const :tag "CLI default" nil) file))
 
 (defcustom note-search-sources nil
-  "Data sources the searches cover, as a list of names.  nil means all.
+  "Data sources the searches cover, as a list of names.  nil means all
+but those with mail.
 Change it for the session with `note-search-select-sources'."
   :type '(repeat string))
 
@@ -338,7 +339,7 @@ Office files and emails go to the application the system uses for them.  Return
 non-nil for a note, nil for a document or image, which has no lines."
   (let ((ext (downcase (or (file-name-extension file) ""))))
     (cond
-     ((member ext '("docx" "doc" "xlsx" "xlsm" "xls" "ods" "eml" "msg"))
+     ((member ext '("docx" "doc" "xlsx" "xlsm" "xls" "ods" "eml" "emlx" "msg"))
       (call-process (if (eq system-type 'darwin) "open" "xdg-open")
                     nil 0 nil (expand-file-name file))
       nil)

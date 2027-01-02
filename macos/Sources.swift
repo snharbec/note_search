@@ -21,7 +21,7 @@ final class Sources: ObservableObject {
 
     private var entry: DataSource.Entry {
         DataSource.Entry(name: name.trimmingCharacters(in: .whitespaces),
-                         dir: directory.trimmingCharacters(in: .whitespaces), code: false)
+                         dir: directory.trimmingCharacters(in: .whitespaces), code: false, mail: false)
     }
     var canAdd: Bool { !saving && !entry.name.isEmpty && !entry.dir.isEmpty }
 

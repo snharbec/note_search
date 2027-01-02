@@ -127,10 +127,10 @@ pub struct Conflict {
 }
 
 /// The copies in `sources`, the newest first. Not those of source code, which
-/// has its own ways.
+/// has its own ways, nor of mail.
 pub fn conflicts(sources: &[Source]) -> Vec<Conflict> {
     let mut found = Vec::new();
-    for source in sources.iter().filter(|s| !s.code) {
+    for source in sources.iter().filter(|s| !s.code && !s.mail) {
         let files = walkdir::WalkDir::new(&source.dir)
             .into_iter()
             .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'))
