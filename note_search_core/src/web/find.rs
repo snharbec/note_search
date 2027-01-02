@@ -163,7 +163,57 @@ pub struct Match {
     pub preview: bool,
     /// The start of the text, to draw as a page if there is no preview.
     pub start: Option<String>,
+    /// For a mail, whose `start` is that of the message.
+    pub mail: Option<Mail>,
     pub hits: Vec<Hit>,
+}
+
+/// What is above the message of a mail.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct Mail {
+    pub from: String,
+    pub to: String,
+    pub attachments: String,
+}
+
+impl Mail {
+    /// `about` are the lines that `document_parser` puts before the message.
+    fn parse(about: &str) -> Self {
+        // The first lines are the file name and the subject.
+        let line = |name: &str| about.lines().rev().find_map(|l| l.strip_prefix(name)).unwrap_or("");
+        Mail {
+            from: people(line("from: ")),
+            to: people(line("to: ")),
+            attachments: line("attachments: ").to_string(),
+        }
+    }
+}
+
+/// Names and addresses, without the addresses of those with a name.
+fn people(line: &str) -> String {
+    let mut people: Vec<String> = Vec::new();
+    let mut name: Vec<&str> = Vec::new();
+    for part in line.split(", ") {
+        if !part.contains('@') {
+            name.push(part); // may be one of `Doe, Jane`
+        } else if name.is_empty() {
+            people.push(part.to_string());
+        } else {
+            people.push(std::mem::take(&mut name).join(", "));
+        }
+    }
+    people.push(name.join(", "));
+    people.retain(|p| !p.is_empty());
+    people.join(", ")
+}
+
+/// The start of a message, without what takes space in a picture of it: runs
+/// of empty lines and the ends of long addresses.
+fn message_start(text: &str) -> String {
+    static LONG_URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(https?://[^/\s]+/)[^\s<>\])]{30,}").unwrap());
+    static EMPTY_LINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\n\s*\n\s*").unwrap());
+    let text = LONG_URL.replace_all(text.trim(), "$1…");
+    EMPTY_LINES.replace_all(&text, "\n\n").chars().take(PAGE_START).collect()
 }
 
 /// A place in the file that matches.
@@ -520,8 +570,20 @@ impl FileRow {
 
     fn into_match(self, title: String, conn: &Connection) -> rusqlite::Result<Match> {
         let preview = preview::original(&self.filename, &self.fields).is_some();
+        let kind = self.kind();
+        let mut mail = None;
         let start = if preview {
             None
+        } else if kind.as_deref() == Some("mail") && !self.filename.ends_with(".md") {
+            let (about, message): (String, String) = conn.query_row(
+                "SELECT substr(body, 1, at), substr(body, at, ?1)
+                 FROM (SELECT body, instr(body || char(10, 10), char(10, 10)) AS at
+                       FROM markdown_data WHERE filename = ?2)",
+                rusqlite::params![4 * PAGE_START as i64, self.filename],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            mail = Some(Mail::parse(&about));
+            Some(message_start(&message))
         } else {
             conn.query_row(
                 "SELECT substr(body, 1, ?1) FROM markdown_data WHERE filename = ?2",
@@ -531,10 +593,11 @@ impl FileRow {
         };
         Ok(Match {
             title,
-            kind: self.kind(),
+            kind,
             language: texts(&self.fields["language"]).into_iter().next(),
             preview,
             start,
+            mail,
             filename: self.filename,
             source: self.source,
             updated: self.updated,
@@ -748,6 +811,25 @@ mod tests {
         assert_eq!(lines("red"), [(12, "red();".into()), (13, "Red = 1;".into())]);
         assert_eq!(lines("blue").len(), 3);
         assert_eq!(lines("blue")[0], (10, "int a;".into()));
+    }
+
+    #[test]
+    fn test_mail() {
+        let about = "12\nto: be, or not\nattachments: a.pdf, b.pdf\nformat: emlx\n\
+                     from: Müller, Jörg, joerg@example.com\nto: Ann, ann@example.com, bob@example.com, List";
+        let mail = Mail {
+            from: "Müller, Jörg".to_string(),
+            to: "Ann, bob@example.com, List".to_string(),
+            attachments: "a.pdf, b.pdf".to_string(),
+        };
+        assert_eq!(Mail::parse(about), mail);
+        assert_eq!(Mail::parse("12\nHello"), Mail::default());
+
+        let url = format!("https://example.com/{}", "x".repeat(40));
+        assert_eq!(
+            message_start(&format!("\n\nHi,\n \n\n\nsee <{url}> or https://example.com/a\nBye\n")),
+            "Hi,\n\nsee <https://example.com/…> or https://example.com/a\nBye"
+        );
     }
 
     #[test]

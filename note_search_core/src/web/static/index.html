@@ -1054,6 +1054,66 @@
       .match-page .plain-text {
         font-size: 11px;
       }
+      /* A mail: subject, people and date, then the message. */
+      .match-page > .match-mail {
+        display: grid;
+        grid-template-columns: 40px minmax(0, 1fr) auto;
+        grid-template-rows: auto auto auto minmax(0, 1fr);
+        column-gap: 10px;
+        padding: 22px 24px;
+      }
+      .match-page > .match-mail > * {
+        margin: 0;
+      }
+      .match-mail .mail-subject {
+        grid-column: 1 / -1;
+        margin-bottom: 14px;
+        font-size: 20px;
+        font-weight: 600;
+        line-height: 1.25;
+        max-height: 50px;
+        overflow: hidden;
+      }
+      .match-page > .match-mail > .mail-initial {
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        background: #175e8d;
+        color: white;
+        font-size: 19px;
+        line-height: 40px;
+        text-align: center;
+      }
+      .match-mail .mail-people > * {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .match-page > .match-mail .mail-small {
+        font-size: 12px;
+        color: #5b6873;
+      }
+      .match-mail .mail-attachments {
+        grid-column: 1 / -1;
+        padding-top: 10px;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .match-page > .match-mail > .mail-text {
+        grid-column: 1 / -1;
+        grid-row: 4;
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px solid #d4dbe0;
+        overflow: hidden;
+        white-space: pre-wrap;
+        font-size: 13px;
+      }
+      .found-title #picture-size {
+        width: 90px;
+        margin: 0 6px 0 0;
+      }
       .match-preview img {
         max-width: 76px;
         max-height: 98px;
@@ -1064,7 +1124,7 @@
          picture have a page with the start of their text and their title. */
       :root[data-view="pictures"] .results-pane {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(190px * var(--picture-size))), 1fr));
         align-content: start;
       }
       :root[data-view="pictures"] .results-pane > :not(.match) {
@@ -1076,6 +1136,8 @@
       :root[data-view="pictures"] .result-head,
       :root[data-view="pictures"] .match > .match-cell,
       :root[data-view="pictures"] .match-text > :not(.match-title),
+      :root[data-view="pictures"] .match:has(.match-mail) > .match-text,
+      :root:not([data-view="pictures"]) #picture-size,
       :root[data-view="pictures"] .match:has(.match-preview img) > .match-text {
         display: none;
       }
@@ -1090,7 +1152,7 @@
         outline: 2px solid var(--ns-link);
       }
       :root[data-view="pictures"] .match-preview {
-        height: 222px;
+        height: calc(222px * var(--picture-size));
         place-items: center;
       }
       :root[data-view="pictures"] .match-preview.icon {
@@ -1098,15 +1160,15 @@
       }
       :root[data-view="pictures"] .match-preview img {
         max-width: 100%;
-        max-height: 222px;
+        max-height: 100%;
       }
       :root[data-view="pictures"] .match-page {
-        width: 172px;
+        width: calc(172px * var(--picture-size));
         max-width: none;
-        height: 222px;
+        height: calc(222px * var(--picture-size));
       }
       :root[data-view="pictures"] .match-page > div {
-        transform: scale(0.45);
+        transform: scale(calc(0.45 * var(--picture-size)));
       }
       :root[data-view="pictures"] .match-title {
         display: -webkit-box;
@@ -2409,6 +2471,12 @@
         $(".match.selected")?.scrollIntoView({ block: "nearest" });
       }
       showView();
+      function setPictureSize(size) {
+        localStorage.setItem("ns-picture-size", size);
+        document.documentElement.style.setProperty("--picture-size", size);
+      }
+      const pictureSize = () => localStorage.getItem("ns-picture-size") || "1";
+      setPictureSize(pictureSize());
       function togglePictures() {
         localStorage.setItem("ns-view", picturesShown() ? "" : "pictures");
         showView();
@@ -2443,7 +2511,23 @@
           "aria-pressed": String(picturesShown()),
           onclick: togglePictures,
         });
-        return el("div", { class: "preview-places" }, pictures, ...buttons);
+        const size = el("input", {
+          id: "picture-size",
+          type: "range",
+          min: "0.6",
+          max: "2.4",
+          step: "0.1",
+          value: pictureSize(),
+          title: "Size of the pictures",
+          "aria-label": "Size of the pictures",
+          oninput: () => {
+            setPictureSize(size.value);
+            $(".match.selected")?.scrollIntoView({ block: "nearest" });
+          },
+          // The arrow keys select a result again.
+          onpointerup: () => $(".results-pane").focus(),
+        });
+        return el("div", { class: "preview-places" }, size, pictures, ...buttons);
       }
 
       // The file that is open or selected in the results.
@@ -2702,7 +2786,7 @@
           image.setAttribute("loading", "lazy");
           image.src = previewURL(m.filename);
           picture.appendChild(image);
-        } else if ((m.start || "").trim()) picture.appendChild(textPage(m));
+        } else if (m.mail || (m.start || "").trim()) picture.appendChild(textPage(m));
         else showIcon();
 
         return el(
@@ -2913,7 +2997,23 @@
       // A small page with the start of a note, mail or code file.
       function textPage(m) {
         const page = el("div");
-        if (m.type === "code") {
+        if (m.mail) {
+          const { from, to, attachments } = m.mail;
+          page.className = "match-mail";
+          page.append(
+            el("div", { class: "mail-subject", text: m.title }),
+            el("div", { class: "mail-initial", text: (from.match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase() }),
+            el(
+              "div",
+              { class: "mail-people" },
+              el("strong", { style: "display: block", text: from }),
+              el("div", { class: "mail-small", text: to && `To: ${to}` }),
+            ),
+            el("div", { class: "mail-small", text: formatCardDate(m.updated) || "" }),
+            attachments ? el("div", { class: "mail-attachments mail-small", text: `📎 ${attachments}` }) : "",
+            el("div", { class: "mail-text", text: m.start }),
+          );
+        } else if (m.type === "code") {
           page.appendChild(colorCode(el("div", { class: "plain-text" }), m.start, m.language));
         } else if (typeof DOMPurify !== "undefined") {
           // Only text: pictures and the like would be loaded for every result.

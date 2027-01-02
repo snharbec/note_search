@@ -16,6 +16,12 @@ struct Hit: Decodable {
     var content: String { lines.map { $0.map(\.text).joined(separator: "\n") } ?? text }
 }
 
+struct Mail: Decodable {
+    let from: String
+    let to: String
+    let attachments: String
+}
+
 struct Match: Decodable, Identifiable {
     let filename: String
     let title: String
@@ -24,6 +30,7 @@ struct Match: Decodable, Identifiable {
     let updated: Double?
     let preview: Bool
     let start: String?
+    let mail: Mail?
     let hits: [Hit]
     var id: String { filename }
 
@@ -139,6 +146,15 @@ final class Search: ObservableObject {
     /// Whether the results are pictures in columns instead of a list.
     @Published var inPictures = UserDefaults.standard.bool(forKey: "pictures") {
         didSet { UserDefaults.standard.set(inPictures, forKey: "pictures") }
+    }
+    /// How many pictures are next to each other, and so their size.
+    static let columnRange = 1...5
+    @Published var columns = UserDefaults.standard.object(forKey: "pictureColumns") as? Int ?? 3 {
+        didSet {
+            let allowed = min(max(columns, Self.columnRange.lowerBound), Self.columnRange.upperBound)
+            if columns != allowed { columns = allowed }
+            UserDefaults.standard.set(columns, forKey: "pictureColumns")
+        }
     }
     @Published private(set) var matches: [Match] = []
     @Published private(set) var selected = 0
@@ -300,12 +316,11 @@ final class Search: ObservableObject {
         preview.show(current, query: query)
     }
 
-    static let columns = 3
     /// Whether the left and right arrow keys select a result.
     var hasColumns: Bool { inPictures && !matches.isEmpty && suggestions.isEmpty }
 
     func moveRow(_ step: Int) {
-        let columns = inPictures ? Self.columns : 1
+        let columns = inPictures ? columns : 1
         let next = selected + step * columns
         // The last row may be shorter.
         if next >= 0, next / columns <= (matches.count - 1) / columns { select(next) }
@@ -345,6 +360,7 @@ final class Search: ObservableObject {
 
 struct SearchView: View {
     static let size = NSSize(width: 980, height: 620)
+    static let resultsWidth: CGFloat = 430
     @ObservedObject var search: Search
     @FocusState private var typing: Bool
 
@@ -382,6 +398,16 @@ struct SearchView: View {
                     Text(message).foregroundStyle(.red).lineLimit(1)
                 }
                 Spacer()
+                if search.inPictures {
+                    // To the right is larger.
+                    let sizes = Search.columnRange
+                    Slider(value: Binding(get: { Double(sizes.upperBound + 1 - search.columns) },
+                                          set: { search.columns = sizes.upperBound + 1 - Int($0.rounded()) }),
+                           in: 1...Double(sizes.upperBound), step: 1)
+                        .controlSize(.mini).frame(width: 90).focusable(false)
+                        .help("Size of the pictures (⌘+ ⌘−)")
+                        .accessibilityLabel("Size of the pictures")
+                }
                 Text("↩ Open")
                 Text("⌘↩ Show in Finder")
                 Text(search.suggestions.isEmpty ? "⇥ Content or names" : "⇥ Complete")
@@ -436,7 +462,7 @@ struct SearchView: View {
                         Text(search.message ?? "Words, #tag, @note, in:jira, modified:<7d")
                             .foregroundStyle(.secondary).padding(.top, 40)
                     } else if search.inPictures {
-                        LazyVGrid(columns: Array(repeating: GridItem(spacing: 2), count: Search.columns), spacing: 2) {
+                        LazyVGrid(columns: Array(repeating: GridItem(spacing: 2), count: search.columns), spacing: 2) {
                             items { match, selected in picture(match, selected: selected) }
                         }
                     } else {
@@ -448,11 +474,10 @@ struct SearchView: View {
             .onChange(of: search.selected) { _, index in
                 if search.matches.indices.contains(index) { scroll.scrollTo(search.matches[index].id) }
             }
-            .onChange(of: search.inPictures) {
-                if let match = search.current { scroll.scrollTo(match.id) }
-            }
+            .onChange(of: search.inPictures) { if let match = search.current { scroll.scrollTo(match.id) } }
+            .onChange(of: search.columns) { if let match = search.current { scroll.scrollTo(match.id) } }
         }
-        .frame(width: 430)
+        .frame(width: Self.resultsWidth)
     }
 
     private func items(@ViewBuilder _ item: @escaping (Match, Bool) -> some View) -> some View {
@@ -464,7 +489,9 @@ struct SearchView: View {
     }
 
     private func picture(_ match: Match, selected: Bool) -> some View {
-        PictureView(match: match, pictures: search.pictures)
+        // Without the spaces around and between them, and a scroll bar.
+        let width = (Self.resultsWidth - 32) / CGFloat(search.columns) - 14
+        return PictureView(match: match, pictures: search.pictures, width: width.rounded(.down))
             .padding(6)
             .frame(maxWidth: .infinity)
             .background(selected ? Color.accentColor.opacity(0.35) : .clear, in: RoundedRectangle(cornerRadius: 7))

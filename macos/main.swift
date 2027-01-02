@@ -102,6 +102,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         case kVK_LeftArrow where command && search.preview.followed != nil: search.preview.goBack()
         case _ where command && event.charactersIgnoringModifiers == ",": editSources()
         case _ where command && event.charactersIgnoringModifiers == "p": search.inPictures.toggle()
+        case _ where command && search.inPictures && ["+", "="].contains(event.charactersIgnoringModifiers):
+            search.columns -= 1
+        case _ where command && search.inPictures && event.charactersIgnoringModifiers == "-": search.columns += 1
         default: return edit(event)
         }
         return true
