@@ -7,7 +7,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Gtk4LayerShell, Pango
 
-from completion import FILE_TIMES, complete
+from completion import FILE_TIMES, complete, typed_sources
 from pictures import CSS as PICTURE_CSS, picture
 from preview import Preview
 
@@ -462,7 +462,10 @@ class SearchWindow(Gtk.ApplicationWindow):
         if not completion:
             self._typed_out = False
             return self._close_suggestions()
-        key = {"tag": "#", "note": "@", "source": "in", "name": ":"}.get(completion.kind, f"{completion.name}:")
+        # Mail, for example, is only searched with `in:`.
+        sources = typed_sources(self._field.get_text())
+        key = {"tag": "#", "note": "@", "source": "in", "name": ":"}.get(
+            completion.kind, f"{completion.name}:{sources}")
         if completion.kind == "value" and key not in self._names and completion.name not in FILE_TIMES:
             self._close_suggestions()
             names = self._names
@@ -472,7 +475,8 @@ class SearchWindow(Gtk.ApplicationWindow):
                 names[key] = answer["values"] if answer else []
                 self._suggest()
 
-            return self._server.get("api/attribute-values", done, key=completion.name)
+            return self._server.get("api/attribute-values", done, key=completion.name,
+                                    **({"sources": sources} if sources else {}))
         found = completion.suggestions(self._names.get(key, []))
         typed = completion.typed.lower()
         self._typed_out = any(

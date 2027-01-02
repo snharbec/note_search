@@ -73,6 +73,11 @@ class Completion:
         return [Suggestion(t, t, detail) for t, detail in TIMES if t.startswith(self.typed.lower())]
 
 
+def typed_sources(query):
+    """The sources typed with `in:`, separated by commas."""
+    return ",".join(re.findall(r"(?:^|\s)in:(\S+)", query))
+
+
 def complete(query, cursor, attributes):
     """The Completion at `cursor`, or None. `attributes` are all known names, so
     that `std::x` stays text."""

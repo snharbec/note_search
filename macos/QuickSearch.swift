@@ -79,9 +79,9 @@ struct Server {
     }
 
     /// The names in `list`: tags, links, attributes or attribute-values.
-    func values(_ list: String, key: String? = nil) async -> [String] {
+    func values(_ list: String, _ query: [String: String] = [:]) async -> [String] {
         struct Values: Decodable { let values: [String] }
-        guard let data = try? await send(request("api/\(list)", key.map { ["key": $0] } ?? [:])) else { return [] }
+        guard let data = try? await send(request("api/\(list)", query)) else { return [] }
         return (try? JSONDecoder().decode(Values.self, from: data))?.values ?? []
     }
 
@@ -207,19 +207,21 @@ final class Search: ObservableObject {
         let end = (query as NSString).length
         completion = Completion(query: query, cursor: min(cursor() ?? end, end), attributes: names[":"] ?? [])
         guard let completion else { return closeSuggestions() }
+        // Mail, for example, is only searched with `in:`.
+        let sources = Completion.sources(in: query)
         let list = switch completion.kind {
         case .tag: "#"
         case .note: "@"
         case .source: "in"
         case .name: ":"
-        case .value(let name): "\(name):"
+        case .value(let name): "\(name):\(sources ?? "")"
         }
         if case .value(let name) = completion.kind, names[list] == nil,
            !Completion.fileTimes.contains(name) {
             closeSuggestions()
             names[list] = []
             Task {
-                names[list] = await server.values("attribute-values", key: name)
+                names[list] = await server.values("attribute-values", ["key": name, "sources": sources].compactMapValues { $0 })
                 suggest()
             }
             return

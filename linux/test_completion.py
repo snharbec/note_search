@@ -2,7 +2,7 @@
 
 import unittest
 
-from completion import complete
+from completion import complete, typed_sources
 
 
 def labels(query, values=(), attributes=("status", "due"), cursor=None):
@@ -35,6 +35,11 @@ class CompletionTest(unittest.TestCase):
         self.assertEqual(labels("Status:open,in", ["In Progress", "done", "in, out"]), ["In_Progress"])
         self.assertEqual(complete("status:open,in", 14, ["status"]).typed, "in")
         self.assertEqual(labels("in:ji", ["notes", "jira"]), ["jira"])
+
+    def test_typed_sources(self):
+        self.assertEqual(typed_sources("in:mail from:c"), "mail")
+        self.assertEqual(typed_sources("a in:mail,jira in:x main:y in:"), "mail,jira,x")
+        self.assertEqual(typed_sources("from:c"), "")
 
     def test_times(self):
         self.assertEqual(labels("modified:last", attributes=["modified"]), ["last_week", "last_month", "last_year"])

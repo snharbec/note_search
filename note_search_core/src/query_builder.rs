@@ -106,6 +106,17 @@ fn attr_value_sql(col: &str) -> String {
     )
 }
 
+/// SQL comparing attribute `key`, stored in `col`, with the normalized `value`.
+/// For the people of a mail a part is enough: who knows the whole address?
+fn attr_matches_sql(key: &str, col: &str, value: &str) -> String {
+    let stored = attr_value_sql(col);
+    if ["from", "to", "cc"].contains(&key.to_lowercase().as_str()) {
+        format!("instr({stored}, {value}) > 0")
+    } else {
+        format!("{stored} = {value}")
+    }
+}
+
 impl QueryBuilder {
     pub fn new() -> Self {
         QueryBuilder {
@@ -203,15 +214,16 @@ impl QueryBuilder {
     /// SQL matching attribute `key` = `value` in a `json_each` over
     /// `m.header_fields` (scalar or array element), or a link to the note
     /// `value` whose `type` is `key` (see `linked_type_sql`). Values compare
-    /// case-insensitively, with `_` == space and a trailing `.md` ignored.
+    /// case-insensitively, with `_` == space and a trailing `.md` ignored;
+    /// see `attr_matches_sql` for the people of a mail.
     fn note_attr_sql(&mut self, key: &str, value: &str) -> String {
         let k = self.param(Parameter::Text(key.to_string()));
         let v = self.param(Parameter::Text(normalize_attr_value(&stored_attribute_value(key, value))));
-        let stored = attr_value_sql("json_each.value");
+        let matches = attr_matches_sql(key, "json_each.value", &v);
         let typed = self.linked_type_sql(key, value);
         let link = self.note_link_sql(value);
         format!(
-            "(EXISTS (SELECT 1 FROM json_each(m.header_fields, '$.' || {k}) WHERE {stored} = {v}) \
+            "(EXISTS (SELECT 1 FROM json_each(m.header_fields, '$.' || {k}) WHERE {matches}) \
               OR ({typed} AND {link}))"
         )
     }
@@ -219,11 +231,11 @@ impl QueryBuilder {
     fn segment_attr_sql(&mut self, key: &str, value: &str) -> String {
         let k = self.param(Parameter::Text(key.to_string()));
         let v = self.param(Parameter::Text(normalize_attr_value(&stored_attribute_value(key, value))));
-        let stored = attr_value_sql("sa.value");
+        let matches = attr_matches_sql(key, "sa.value", &v);
         let typed = self.linked_type_sql(key, value);
         let link = self.segment_link_sql(value);
         format!(
-            "(EXISTS (SELECT 1 FROM segment_attributes sa WHERE sa.segment_id = e.id AND LOWER(sa.key) = LOWER({k}) AND {stored} = {v}) \
+            "(EXISTS (SELECT 1 FROM segment_attributes sa WHERE sa.segment_id = e.id AND LOWER(sa.key) = LOWER({k}) AND {matches}) \
               OR ({typed} AND {link}))"
         )
     }
@@ -1992,6 +2004,53 @@ mod tests {
         }
         assert_eq!(notes_for(&db, query("modified:<")).len(), 2);
         assert!(notes_for(&db, query("modified:soon")).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn test_part_of_a_mail_address_is_enough() -> Result<(), Box<dyn std::error::Error>> {
+        let temp_dir = TempDir::new()?;
+        let db_path = temp_dir.path().join("test.db");
+        let body = "Hello\n";
+        let fields = [
+            ("from", serde_json::json!(["Carsten Mueller", "c.mueller@example.com"])),
+            ("to", serde_json::json!("ann_b@example.com")),
+            ("status", serde_json::json!("reopened")),
+        ];
+        let data = MarkdownData {
+            filename: "1.emlx".to_string(),
+            created: 0,
+            updated: 0,
+            title: "Hello".to_string(),
+            header: Header { fields: fields.map(|(key, value)| (key.to_string(), value)).into() },
+            todo: vec![],
+            link: vec![],
+            body: body.to_string(),
+            segments: extract_segments(body, "1.emlx", &[], &[]),
+            tags: vec![],
+        };
+        write_markdown_data_to_sqlite(&data, &db_path)?;
+        let db = DatabaseService::new(db_path.to_str().unwrap());
+        for (query, found) in [
+            ("[from:carsten]", 1),
+            ("[from:Carsten_Müller]", 1),
+            ("[from:example.com]", 1),
+            ("[From:carsten]", 0), // names of attributes are those of the file
+            ("[to:ann_b]", 1),
+            ("[from:ann]", 0),
+            ("[from:%]", 0),
+            ("[status:open]", 0), // not for others
+        ] {
+            let criteria = SearchCriteria {
+                database_path: db.database_path.clone(),
+                query_expr: Some(crate::query_parser::parse_query(query).unwrap()),
+                ..Default::default()
+            };
+            assert_eq!(db.search_notes(&criteria)?.len(), found, "{query}");
+            if !query.starts_with("[From") {
+                assert_eq!(db.search_segments(&criteria)?.len(), found, "{query}");
+            }
+        }
         Ok(())
     }
 
