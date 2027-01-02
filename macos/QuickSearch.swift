@@ -134,6 +134,10 @@ struct Server {
 final class Search: ObservableObject {
     @Published var query = "" { didSet { if query != oldValue { search(); suggest() } } }
     @Published var inNames = false { didSet { search() } }
+    /// Whether the results are pictures in columns instead of a list.
+    @Published var inPictures = UserDefaults.standard.bool(forKey: "pictures") {
+        didSet { UserDefaults.standard.set(inPictures, forKey: "pictures") }
+    }
     @Published private(set) var matches: [Match] = []
     @Published private(set) var selected = 0
     @Published private(set) var message: String?
@@ -157,10 +161,12 @@ final class Search: ObservableObject {
     private var searching: Task<Void, Never>?
 
     let preview: Preview
+    let pictures: Pictures
 
     init(server: Server) {
         self.server = server
         preview = Preview(server: server)
+        pictures = Pictures(server: server)
     }
 
     var current: Match? { matches.indices.contains(selected) ? matches[selected] : nil }
@@ -290,6 +296,17 @@ final class Search: ObservableObject {
         preview.show(current, query: query)
     }
 
+    static let columns = 3
+    /// Whether the left and right arrow keys select a result.
+    var hasColumns: Bool { inPictures && !matches.isEmpty && suggestions.isEmpty }
+
+    func moveRow(_ step: Int) {
+        let columns = inPictures ? Self.columns : 1
+        let next = selected + step * columns
+        // The last row may be shorter.
+        if next >= 0, next / columns <= (matches.count - 1) / columns { select(next) }
+    }
+
     func open() { ask { Match.isDocument($0) ? "open" : "edit" } }
     func reveal() { ask { _ in "reveal" } }
 
@@ -337,6 +354,11 @@ struct SearchView: View {
                 if search.busy { ProgressView().controlSize(.small) }
                 Text(search.inNames ? "Names" : "Content")
                     .font(.callout).foregroundStyle(.secondary)
+                Button { search.inPictures.toggle() } label: {
+                    Image(systemName: search.inPictures ? "list.bullet" : "square.grid.3x2")
+                }
+                .buttonStyle(.plain).font(.callout).foregroundStyle(.secondary)
+                .help(search.inPictures ? "List (⌘P)" : "Pictures (⌘P)")
                 Button(action: search.editSources) { Image(systemName: "gearshape") }
                     .buttonStyle(.plain).font(.callout).foregroundStyle(.secondary)
                     .help("Data sources (⌘,)")
@@ -405,15 +427,16 @@ struct SearchView: View {
     private var results: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(spacing: 2) {
+                Group {
                     if search.matches.isEmpty {
                         Text(search.message ?? "Words, #tag, @note, in:jira, modified:<7d")
                             .foregroundStyle(.secondary).padding(.top, 40)
-                    }
-                    ForEach(Array(search.matches.enumerated()), id: \.element.id) { index, match in
-                        row(match, selected: index == search.selected)
-                            .onTapGesture(count: 2) { search.select(index); search.open() }
-                            .simultaneousGesture(TapGesture().onEnded { search.select(index) })
+                    } else if search.inPictures {
+                        LazyVGrid(columns: Array(repeating: GridItem(spacing: 2), count: Search.columns), spacing: 2) {
+                            items { match, selected in picture(match, selected: selected) }
+                        }
+                    } else {
+                        LazyVStack(spacing: 2) { items { match, selected in row(match, selected: selected) } }
                     }
                 }
                 .padding(8)
@@ -421,8 +444,27 @@ struct SearchView: View {
             .onChange(of: search.selected) { _, index in
                 if search.matches.indices.contains(index) { scroll.scrollTo(search.matches[index].id) }
             }
+            .onChange(of: search.inPictures) {
+                if let match = search.current { scroll.scrollTo(match.id) }
+            }
         }
         .frame(width: 430)
+    }
+
+    private func items(@ViewBuilder _ item: @escaping (Match, Bool) -> some View) -> some View {
+        ForEach(Array(search.matches.enumerated()), id: \.element.id) { index, match in
+            item(match, index == search.selected)
+                .onTapGesture(count: 2) { search.select(index); search.open() }
+                .simultaneousGesture(TapGesture().onEnded { search.select(index) })
+        }
+    }
+
+    private func picture(_ match: Match, selected: Bool) -> some View {
+        PictureView(match: match, pictures: search.pictures)
+            .padding(6)
+            .frame(maxWidth: .infinity)
+            .background(selected ? Color.accentColor.opacity(0.35) : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
     }
 
     private func row(_ match: Match, selected: Bool) -> some View {

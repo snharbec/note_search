@@ -57,6 +57,27 @@
         --ns-graph-link: #cbd5e1;
         --ns-graph-label: #334155;
       }
+      /* Colors of source code: on light ground, and on dark. */
+      :root,
+      .match-page {
+        --code-comment: #5b6873;
+        --code-keyword: #9b2393;
+        --code-string: #2f7d32;
+        --code-number: #a1500b;
+        --code-title: #175e8d;
+        --code-type: #0f6f78;
+        --code-meta: #7a5c00;
+      }
+      :root[data-theme="dark"],
+      .body pre {
+        --code-comment: #93a0ab;
+        --code-keyword: #d8a0f0;
+        --code-string: #9fd18b;
+        --code-number: #f0b27a;
+        --code-title: #7cc0ec;
+        --code-type: #79d0c8;
+        --code-meta: #e0c36c;
+      }
       :root[data-theme="dark"] {
         --ns-primary: #fb923c;
         --ns-primary-hover: #fdba74;
@@ -514,6 +535,34 @@
         overflow-wrap: anywhere;
         font-family: var(--ns-mono);
         font-size: 12px;
+      }
+      .hljs :is(.hljs-comment, .hljs-quote) {
+        color: var(--code-comment);
+        font-style: italic;
+      }
+      .hljs :is(.hljs-keyword, .hljs-selector-tag, .hljs-name, .hljs-literal, .hljs-deletion) {
+        color: var(--code-keyword);
+      }
+      .hljs :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-code) {
+        color: var(--code-string);
+      }
+      .hljs :is(.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-link) {
+        color: var(--code-number);
+      }
+      .hljs :is(.hljs-title, .hljs-section, .hljs-selector-id, .hljs-selector-class) {
+        color: var(--code-title);
+      }
+      .hljs :is(.hljs-type, .hljs-built_in, .hljs-attr, .hljs-attribute, .hljs-variable, .hljs-template-variable) {
+        color: var(--code-type);
+      }
+      .hljs :is(.hljs-meta, .hljs-doctag) {
+        color: var(--code-meta);
+      }
+      .hljs .hljs-strong {
+        font-weight: 700;
+      }
+      .hljs .hljs-emphasis {
+        font-style: italic;
       }
       .theme-toggle {
         width: 26px;
@@ -1010,6 +1059,63 @@
         max-height: 98px;
         border: 1px solid var(--ns-border);
         background: white;
+      }
+      /* Pictures instead of the list, see togglePictures(). Files without a
+         picture have a page with the start of their text and their title. */
+      :root[data-view="pictures"] .results-pane {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+        align-content: start;
+      }
+      :root[data-view="pictures"] .results-pane > :not(.match) {
+        grid-column: 1 / -1;
+      }
+      :root[data-view="pictures"] .show-more {
+        justify-self: start;
+      }
+      :root[data-view="pictures"] .result-head,
+      :root[data-view="pictures"] .match > .match-cell,
+      :root[data-view="pictures"] .match-text > :not(.match-title),
+      :root[data-view="pictures"] .match:has(.match-preview img) > .match-text {
+        display: none;
+      }
+      :root[data-view="pictures"] .match {
+        display: block;
+        margin: 4px;
+        padding: 8px;
+        border: 0;
+        border-radius: var(--ns-radius);
+      }
+      :root[data-view="pictures"] .match.selected {
+        outline: 2px solid var(--ns-link);
+      }
+      :root[data-view="pictures"] .match-preview {
+        height: 222px;
+        place-items: center;
+      }
+      :root[data-view="pictures"] .match-preview.icon {
+        font-size: 64px;
+      }
+      :root[data-view="pictures"] .match-preview img {
+        max-width: 100%;
+        max-height: 222px;
+      }
+      :root[data-view="pictures"] .match-page {
+        width: 172px;
+        max-width: none;
+        height: 222px;
+      }
+      :root[data-view="pictures"] .match-page > div {
+        transform: scale(0.45);
+      }
+      :root[data-view="pictures"] .match-title {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        margin-top: 6px;
+        font-size: 12px;
+        text-align: center;
       }
       .note-preview {
         display: block;
@@ -1511,6 +1617,7 @@
     <script src="/static/marked-15.0.12.min.js"></script>
     <script src="/static/purify-3.5.2.min.js"></script>
     <script src="/static/d3-7.9.2.min.js"></script>
+    <script src="/static/highlight-11.13.0.min.js"></script>
     <script>
       // ---------- Safe DOM helpers (no innerHTML on user data) ----------
       function el(tag, props, ...children) {
@@ -2276,7 +2383,7 @@
         localStorage.getItem("ns-preview-place") || (wide.matches ? "right" : "bottom");
       function placePreview() {
         document.documentElement.dataset.preview = previewPlace();
-        for (const b of $$(".preview-places button"))
+        for (const b of $$(".preview-places [data-place]"))
           b.setAttribute("aria-pressed", String(b.dataset.place === previewPlace()));
       }
       wide.addEventListener("change", placePreview);
@@ -2286,6 +2393,18 @@
         localStorage.setItem("ns-preview-place", before === place ? "hidden" : place);
         placePreview();
         if (before === "hidden" && loadPreview) loadPreview();
+      }
+      // The results as pictures in columns instead of a list.
+      const picturesShown = () => localStorage.getItem("ns-view") === "pictures";
+      function showView() {
+        document.documentElement.dataset.view = picturesShown() ? "pictures" : "";
+        $("#pictures")?.setAttribute("aria-pressed", String(picturesShown()));
+        $(".match.selected")?.scrollIntoView({ block: "nearest" });
+      }
+      showView();
+      function togglePictures() {
+        localStorage.setItem("ns-view", picturesShown() ? "" : "pictures");
+        showView();
       }
       const shortcut = (key) =>
         (navigator.platform.startsWith("Mac") ? "⌥" : "Alt+") + key.replace("Key", "");
@@ -2309,7 +2428,15 @@
             onclick: () => togglePreview(place),
           }),
         );
-        return el("div", { class: "preview-places" }, ...buttons);
+        const pictures = el("button", {
+          id: "pictures",
+          text: "▦",
+          title: `Pictures instead of the list (${shortcut("KeyP")})`,
+          "aria-label": "Pictures instead of the list",
+          "aria-pressed": String(picturesShown()),
+          onclick: togglePictures,
+        });
+        return el("div", { class: "preview-places" }, pictures, ...buttons);
       }
 
       // The file that is open or selected in the results.
@@ -2321,6 +2448,7 @@
         KeyS: ["show or hide the left panel", () => toggleSidebar(!sidebarHidden())],
         KeyR: ["show or hide the preview on the right", () => togglePreview("right")],
         KeyB: ["show or hide the preview at the bottom", () => togglePreview("bottom")],
+        KeyP: ["show pictures or the list", togglePictures],
         KeyD: [
           "show the selected file in its directory",
           () => {
@@ -2447,15 +2575,31 @@
                 executeSearchNow(q, matches.length + PAGE_FILES, { selected, top: list.scrollTop }),
             }),
           );
+        // The next result up or down; among pictures, the nearest one of that row.
+        const beside = (delta) => {
+          if (!picturesShown()) return selected + delta;
+          const from = rows[selected].getBoundingClientRect();
+          let [best, rowDistance, distance] = [-1, Infinity, Infinity];
+          rows.forEach((row, i) => {
+            const { top, left } = row.getBoundingClientRect();
+            const down = (top - from.top) * delta;
+            const aside = Math.abs(left - from.left);
+            if (down < 1 || down > rowDistance + 1 || (down > rowDistance - 1 && aside >= distance)) return;
+            [best, rowDistance, distance] = [i, down, aside];
+          });
+          return best;
+        };
         list.addEventListener("keydown", (e) => {
           if (e.target !== list) return;
-          if (e.key === "ArrowDown") select(selected + 1);
-          else if (e.key === "ArrowUp") select(selected - 1);
+          if (e.key === "ArrowDown") select(beside(1));
+          else if (e.key === "ArrowUp") select(beside(-1));
+          else if (picturesShown() && e.key === "ArrowRight") select(selected + 1);
+          else if (picturesShown() && e.key === "ArrowLeft") select(selected - 1);
           else if (e.key === "Enter") openNote(matches[selected].filename);
           else return;
           e.preventDefault();
         });
-        selectMatch = (delta) => select(selected + delta);
+        selectMatch = (delta) => select(beside(delta));
         selectedMatch = () => matches[selected];
         loadPreview = () => showPreview(pane, matches[selected], pattern);
         content.appendChild(split);
@@ -2506,12 +2650,12 @@
       function matchRow(m, pattern, shownHits, select) {
         const text = el(
           "div",
-          null,
+          { class: "match-text" },
           el("div", { class: "match-title" }, highlight(m.title, pattern)),
           matchPlace(m, pattern),
         );
         const hits = m.hits.map((h) =>
-          h.lines ? codeLines(h, pattern, select) : el(
+          h.lines ? codeLines(h, m.language, pattern, select) : el(
             "div",
             {
               class: "match-hit",
@@ -2541,7 +2685,7 @@
           text.appendChild(more);
         }
 
-        const picture = el("div", { class: "match-preview" });
+        const picture = el("div", { class: "match-preview", title: `${m.title}\n${m.filename}` });
         const showIcon = () => {
           clear(picture).textContent = categoryIcon(m.type);
           picture.classList.add("icon");
@@ -2588,21 +2732,45 @@
         );
       }
 
-      function codeLines(h, pattern, select) {
+      function codeLines(h, language, pattern, select) {
         const lines = h.lines.flatMap(({ line, text }) => [
           el("span", { text: String(line) }),
-          el(
-            "div",
-            {
+          colorCode(
+            el("div", {
               onclick: (e) => {
                 e.stopPropagation();
                 select({ line });
               },
-            },
-            highlight(text, pattern),
+            }),
+            text,
+            language,
           ),
         ]);
-        return el("div", { class: "match-code" }, ...lines);
+        const code = el("div", { class: "match-code" }, ...lines);
+        if (pattern) markWords(code, pattern);
+        return code;
+      }
+
+      // Languages that have another name in highlight.js, or are close to one.
+      const LANGUAGES = {
+        shell: "bash",
+        elisp: "lisp",
+        vue: "xml",
+        svelte: "xml",
+        "objective-c": "objectivec",
+      };
+      // Puts `text` into `node`, colored if the language is known.
+      function colorCode(node, text, language) {
+        const name = LANGUAGES[language] || language;
+        if (!name || !hljs.getLanguage(name)) {
+          node.textContent = text;
+          return node;
+        }
+        // safe: highlight.js escapes the text, its HTML only adds spans
+        const html = hljs.highlight(text, { language: name, ignoreIllegals: true }).value;
+        node.replaceChildren(document.createRange().createContextualFragment(html));
+        node.classList.add("hljs");
+        return node;
       }
 
       // Shows a match next to or below the list, with its words marked and buttons to
@@ -2626,22 +2794,16 @@
 
         const text = buildNoteBody(res, pane.show);
         const marks = pattern ? markWords(text, pattern) : [];
-        const code = text.querySelector(".plain-text");
-        const lineOf = (node) => {
-          const before = document.createRange();
-          before.setStart(code, 0);
-          before.setEndBefore(node);
-          return before.toString().split("\n").length;
-        };
+        const isCode = res.type === "code";
         let at = -1;
         const position = el("span");
         const go = (index, scroll) => {
           if (!marks.length) return;
-          if (at >= 0) marks[at].classList.remove("current");
+          if (at >= 0) marks[at].parts.forEach((part) => part.classList.remove("current"));
           at = (index + marks.length) % marks.length;
-          marks[at].classList.add("current");
+          marks[at].parts.forEach((part) => part.classList.add("current"));
           position.textContent = `${at + 1} / ${marks.length}`;
-          if (scroll) marks[at].scrollIntoView({ block: "center" });
+          if (scroll) marks[at].parts[0].scrollIntoView({ block: "center" });
         };
         const button = (label, title, step) => {
           const b = el("button", { text: label, title, "aria-label": title, onclick: () => go(at + step, true) });
@@ -2671,7 +2833,7 @@
               position,
               el("span", { class: "spacer" }),
               emacsButton(m.filename, m.type, () => {
-                if (code && at >= 0) return lineOf(marks[at]);
+                if (isCode && at >= 0) return marks[at].line;
                 return (hit || m.hits[0])?.line;
               }),
               folderButton(m.filename),
@@ -2688,26 +2850,55 @@
 
         const headings = hit && hit.heading ? [...text.querySelectorAll("h1,h2,h3,h4")] : [];
         const heading = headings.find((h) => h.textContent.trim() === hit.heading);
-        const after = (node) =>
+        const after = ({ parts: [node] }) =>
           heading.contains(node) ||
           heading.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING;
-        const wanted = heading ? after : hit && code ? (mark) => lineOf(mark) >= hit.line : () => true;
+        const wanted = heading ? after : hit && isCode ? (mark) => mark.line >= hit.line : () => true;
         // The first page stays in view until a match is asked for.
         go(Math.max(marks.findIndex(wanted), 0), Boolean(hit));
         if (heading) heading.scrollIntoView({ block: "center" });
       }
 
-      // Puts the words in the text of `root` into <mark>, and returns those.
+      // Puts the words in the text of `root` into <mark>, and returns them: the
+      // marks of each (colored code may split a word) and its line in the text
+      // around it, which for source code is the whole file.
       function markWords(root, pattern) {
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-        const nodes = [];
-        while (walker.nextNode()) nodes.push(walker.currentNode);
+        const texts = new Map();
+        while (walker.nextNode()) {
+          const node = walker.currentNode;
+          const key = node.parentElement.closest(".hljs") || node;
+          if (texts.has(key)) texts.get(key).push(node);
+          else texts.set(key, [node]);
+        }
         const marks = [];
-        for (const node of nodes) {
-          const parts = highlight(node.data, pattern);
-          if (parts.length < 2) continue;
-          marks.push(...parts.filter((p) => p.nodeType));
-          node.replaceWith(...parts);
+        for (const nodes of texts.values()) {
+          const text = nodes.map((node) => node.data).join("");
+          let [line, counted] = [1, 0];
+          const words = [...text.matchAll(pattern)].map(({ 0: word, index: start }) => {
+            line += text.slice(counted, start).split("\n").length - 1;
+            counted = start;
+            return { start, end: start + word.length, line, parts: [] };
+          });
+          marks.push(...words);
+          let [next, begin] = [0, 0];
+          for (const node of nodes) {
+            const end = begin + node.length;
+            const pieces = [];
+            let done = begin;
+            while (next < words.length && words[next].start < end) {
+              const word = words[next];
+              const start = Math.max(word.start, begin);
+              const mark = el("mark", { text: text.slice(start, Math.min(word.end, end)) });
+              word.parts.push(mark);
+              pieces.push(text.slice(done, start), mark);
+              done = Math.min(word.end, end);
+              if (word.end > end) break; // goes on in the next node
+              next++;
+            }
+            if (pieces.length) node.replaceWith(...pieces, text.slice(done, end));
+            begin = end;
+          }
         }
         return marks;
       }
@@ -2716,7 +2907,7 @@
       function textPage(m) {
         const page = el("div");
         if (m.type === "code") {
-          page.appendChild(el("div", { class: "plain-text", text: m.start }));
+          page.appendChild(colorCode(el("div", { class: "plain-text" }), m.start, m.language));
         } else if (typeof DOMPurify !== "undefined") {
           // Only text: pictures and the like would be loaded for every result.
           const html = DOMPurify.sanitize(marked.parse(m.start), {
@@ -3210,13 +3401,15 @@
         const body = el("div", { class: "body" });
         followLinks(body, res.filename, show);
         if (res.type === "code") {
-          body.appendChild(el("div", { class: "plain-text", text: res.content || "" }));
+          body.appendChild(colorCode(el("div", { class: "plain-text" }), res.content || "", res.language));
           return body;
         }
         // safe: the HTML is DOMPurify-sanitized; build DOM via Range to
         // avoid ever assigning to a live node's innerHTML
         const html = safeHTML(marked.parse(res.content || ""));
         body.appendChild(document.createRange().createContextualFragment(html));
+        for (const code of body.querySelectorAll('pre > code[class^="language-"]'))
+          colorCode(code, code.textContent, code.className.slice("language-".length).toLowerCase());
         return body;
       }
 

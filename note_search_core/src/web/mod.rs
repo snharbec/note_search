@@ -77,6 +77,8 @@ struct NoteViewResponse {
     preview: bool,
     #[serde(rename = "type")]
     kind: Option<String>,
+    /// The programming language, for source code.
+    language: Option<String>,
     /// For a daily note: the others of its day, from other machines.
     same_day: Vec<String>,
 }
@@ -469,7 +471,8 @@ async fn note_handler(
     let preview = fields
         .as_ref()
         .is_some_and(|f| preview::original(&params.filename, f).is_some());
-    let kind = fields.and_then(|f| f["type"].as_str().map(str::to_string));
+    let field = |name: &str| fields.as_ref().and_then(|f| f[name].as_str().map(str::to_string));
+    let (kind, language) = (field("type"), field("language"));
 
     let backlinks = get_backlinks(Path::new(&db_service.database_path), &params.filename, &db_service.sources).unwrap_or_default();
     
@@ -483,6 +486,7 @@ async fn note_handler(
         backlinks,
         preview,
         kind,
+        language,
         same_day,
     })
 }

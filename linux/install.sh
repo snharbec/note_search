@@ -14,7 +14,7 @@ app="$data/note-search-quick"
 bin="$HOME/.local/bin"
 mkdir -p "$app" "$bin" "$data/applications"
 install -m 755 note-search-quick "$app/"
-install -m 644 completion.py preview.py quick_search.py server.py sources.py tray.py "$app/"
+install -m 644 completion.py pictures.py preview.py quick_search.py server.py sources.py tray.py "$app/"
 ln -sf "$app/note-search-quick" "$bin/note-search-quick"
 cat > "$data/applications/com.note_search.quick.desktop" <<EOF
 [Desktop Entry]

@@ -3,14 +3,19 @@ Searching and opening files is done by `note_search web`."""
 
 import time
 import unicodedata
+from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Gtk4LayerShell, Pango
 
 from completion import FILE_TIMES, complete
+from pictures import CSS as PICTURE_CSS, picture
 from preview import Preview
 
 WIDTH, HEIGHT = 980, 620
 SUGGESTION_HEIGHT = 26
+COLUMNS = 3
+# Exists if the results are pictures in columns instead of a list.
+IN_PICTURES = Path(GLib.get_user_config_dir()) / "note-search-quick" / "pictures"
 
 CSS = """
 window.quick-search { background: none; box-shadow: none; }
@@ -82,6 +87,8 @@ class SearchWindow(Gtk.ApplicationWindow):
         self._selected = 0
         self._message = None
         self._in_names = False
+        self._in_pictures = IN_PICTURES.exists()
+        self._loading = Gio.Cancellable()  # cancels loading the pictures
         self._timer = 0
         self._searching = None  # cancels the running search
         self._after_search = None
@@ -108,7 +115,7 @@ class SearchWindow(Gtk.ApplicationWindow):
 
     def _build(self):
         provider = Gtk.CssProvider()
-        provider.load_from_string(CSS)
+        provider.load_from_string(CSS + PICTURE_CSS)
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
@@ -121,16 +128,22 @@ class SearchWindow(Gtk.ApplicationWindow):
                              valign=Gtk.Align.CENTER, can_focus=False, css_classes=["flat"])
         sources.connect("clicked", lambda _: self._edit_sources())
         top = Gtk.Box(spacing=12, margin_start=18, margin_end=18, height_request=62)
+        self._view = Gtk.Button(valign=Gtk.Align.CENTER, can_focus=False, css_classes=["flat"])
+        self._view.connect("clicked", lambda _: self._toggle_pictures())
         for child in (Gtk.Image(icon_name="system-search-symbolic", pixel_size=22, css_classes=["dim-label"]),
-                      self._field, self._spinner, self._mode, sources):
+                      self._field, self._spinner, self._mode, self._view, sources):
             top.append(child)
 
         self._list = Gtk.ListBox(can_focus=False, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
+        self._grid = Gtk.FlowBox(can_focus=False, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8,
+                                 homogeneous=True, min_children_per_line=COLUMNS, max_children_per_line=COLUMNS,
+                                 row_spacing=2, column_spacing=2)
         self._empty = label("", "dim-label", margin_top=40, wrap=True, justify=Gtk.Justification.CENTER)
         self._empty.set_xalign(0.5)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         content.append(self._empty)
         content.append(self._list)
+        content.append(self._grid)
         self._results = Gtk.ScrolledWindow(child=content, width_request=430, can_focus=False,
                                            hscrollbar_policy=Gtk.PolicyType.NEVER)
         middle = Gtk.Box(vexpand=True)
@@ -237,7 +250,10 @@ class SearchWindow(Gtk.ApplicationWindow):
         if key == Gdk.KEY_Escape:
             self._close_suggestions() if self._suggestions else self.dismiss()
         elif step:
-            self._move_suggestion(step) if self._suggestions else self._select(self._selected + step)
+            self._move_suggestion(step) if self._suggestions else self._move_row(step)
+        elif (key in (Gdk.KEY_Left, Gdk.KEY_Right) and self._in_pictures and self._matches and not self._suggestions
+              and not state & Gtk.accelerator_get_default_mod_mask()):
+            self._select(self._selected + (1 if key == Gdk.KEY_Right else -1))
         elif key == Gdk.KEY_Tab:
             if not self._tab():
                 self.error_bell()
@@ -247,6 +263,8 @@ class SearchWindow(Gtk.ApplicationWindow):
             self._preview.go_back()
         elif key == Gdk.KEY_comma and control:
             self._edit_sources()
+        elif key == Gdk.KEY_p and control:
+            self._toggle_pictures()
         else:
             return False
         return True
@@ -299,13 +317,36 @@ class SearchWindow(Gtk.ApplicationWindow):
 
     def _select(self, index):
         self._selected = max(0, min(index, len(self._matches) - 1))
-        row = self._list.get_row_at_index(self._selected) if self._matches else None
-        self._list.select_row(row)
+        row = None
+        if self._matches and self._in_pictures:
+            row = self._grid.get_child_at_index(self._selected)
+            self._grid.select_child(row)
+        elif self._matches:
+            row = self._list.get_row_at_index(self._selected)
+            self._list.select_row(row)
         if row and self._selected:
             self._results.get_child().scroll_to(row, None)
         else:
             self._results.get_vadjustment().set_value(0)
         self._preview.show(self._matches[self._selected] if row else None, self._field.get_text())
+
+    def _move_row(self, step):
+        columns = COLUMNS if self._in_pictures else 1
+        selected = self._selected + step * columns
+        # The last row may be shorter.
+        if 0 <= selected and selected // columns <= (len(self._matches) - 1) // columns:
+            self._select(selected)
+
+    def _toggle_pictures(self):
+        self._in_pictures = not self._in_pictures
+        if self._in_pictures:
+            IN_PICTURES.parent.mkdir(parents=True, exist_ok=True)
+            IN_PICTURES.touch()
+        else:
+            IN_PICTURES.unlink(missing_ok=True)
+        self._update_mode()
+        self._update_results()
+        self._select(self._selected)
 
     def _open(self, reveal=False):
         if self._searching:
@@ -337,6 +378,17 @@ class SearchWindow(Gtk.ApplicationWindow):
     def _update_results(self):
         self._update_message()
         self._list.remove_all()
+        self._grid.remove_all()
+        self._loading.cancel()
+        self._loading = Gio.Cancellable()
+        self._list.set_visible(not self._in_pictures)
+        self._grid.set_visible(self._in_pictures)
+        if self._in_pictures:
+            for index, match in enumerate(self._matches):
+                child = Gtk.FlowBoxChild(child=picture(match, self._server, self._loading))
+                child.add_controller(self._click(index))
+                self._grid.append(child)
+            return
         style = Adw.StyleManager.get_default()
         color = Adw.AccentColor.to_standalone_rgba(style.get_accent_color(), style.get_dark())
         color = "#%02x%02x%02x" % tuple(round(c * 255) for c in (color.red, color.green, color.blue))
@@ -361,7 +413,11 @@ class SearchWindow(Gtk.ApplicationWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         box.append(first)
         box.append(second)
+        row = Gtk.ListBoxRow(child=box)
+        row.add_controller(self._click(index))
+        return row
 
+    def _click(self, index):
         def pressed(_gesture, presses, _x, _y):
             if presses == 1:
                 self._select(index)
@@ -370,13 +426,13 @@ class SearchWindow(Gtk.ApplicationWindow):
 
         click = Gtk.GestureClick()
         click.connect("pressed", pressed)
-        row = Gtk.ListBoxRow(child=box)
-        row.add_controller(click)
-        return row
+        return click
 
     def _update_mode(self):
         self._field.set_placeholder_text("Search file names" if self._in_names else "Search notes")
         self._mode.set_label("Names" if self._in_names else "Content")
+        self._view.set_icon_name("view-list-symbolic" if self._in_pictures else "view-grid-symbolic")
+        self._view.set_tooltip_text("List (Ctrl+P)" if self._in_pictures else "Pictures (Ctrl+P)")
         self._tab_hint.set_label("⇥ Complete" if self._suggestions else "⇥ Content or names")
 
     # Completion

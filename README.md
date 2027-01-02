@@ -727,7 +727,9 @@ The categories show how many files match. *All* lists the best three of each, co
 
 The panel on the left also limits a search to files *changed* in the last days (for JIRA issues, when the issue was changed) and to those with a type, person or tag; all ticked ones must apply. The numbers are missing for searches from four words on. Results can be sorted newest first. Before a search, the page shows open todos and the latest notes and documents.
 
-Each result shows the file name, the matching text (for code, the matching lines with their numbers) and a picture: the image itself, or the first page of a PDF, Word or Excel file (also for a note converted from a file next to it). For notes, mails and code it is a small page with the start of the text. `◀` `▶` in the preview go through the marked words, `↑` `↓` select another result, and a double click or *Open* shows the whole file. *Show in folder* selects the file in Finder (elsewhere it opens the folder), for a converted note the document it came from. *Edit in Emacs* opens a note or code file at the match in the running Emacs (needs `emacsclient` and `M-x server-start` or a daemon). Both are only offered on the computer the server runs on.
+`▦` above the results (or `Alt+P`) shows pictures in several columns instead of the list: images and the first page of documents without a name (the tooltip has it), for other files a page with the start of the text and the title. `↑` `↓` go to the row above or below, and `←` `→` to the next picture once the results have the focus (click one). The browser remembers the choice.
+
+Each result shows the file name, the matching text (for code, the matching lines with their numbers) and a picture: the image itself, or the first page of a PDF, Word or Excel file (also for a note converted from a file next to it). For notes, mails and code it is a small page with the start of the text. Source code is colored by its language, as are code blocks with a language in notes (not Zig and Terraform). `◀` `▶` in the preview go through the marked words, `↑` `↓` select another result, and a double click or *Open* shows the whole file. *Show in folder* selects the file in Finder (elsewhere it opens the folder), for a converted note the document it came from. *Edit in Emacs* opens a note or code file at the match in the running Emacs (needs `emacsclient` and `M-x server-start` or a daemon). Both are only offered on the computer the server runs on.
 
 Shortcuts, also while typing in the search box (elsewhere the letter alone is enough):
 
@@ -736,6 +738,7 @@ Shortcuts, also while typing in the search box (elsewhere the letter alone is en
 | `Alt+S` (`⌥S`) | Show or hide the panel on the left (also `◧` at the top) |
 | `Alt+R` (`⌥R`) | Show or hide the preview on the right |
 | `Alt+B` (`⌥B`) | Show or hide the preview at the bottom |
+| `Alt+P` (`⌥P`) | Show the results as pictures or as a list |
 | `Alt+D` (`⌥D`) | Show the selected file in its directory |
 | `Alt+O` (`⌥O`) | Open the selected file |
 
@@ -795,6 +798,7 @@ open -a "Note Search"
 | `↩` | open: notes and source code in Emacs, documents, images and mails in their own program |
 | `⌘↩` | show the file, or the document a note was converted from, in Finder |
 | `⇥` | complete the filter at the cursor; otherwise switch between content and file names |
+| `⌘P` | show the results as pictures in columns or as a list (also the button next to the gear); `←` `→` then select too |
 | `⌘←` | back, after following a link to another note in the preview |
 | `Esc` | close the suggestions, then the window |
 
@@ -820,7 +824,7 @@ bind = CTRL ALT, SPACE, exec, ~/.local/bin/note-search-quick
 
 The icon in the bar (if the desktop shows such icons) does the same; its menu has "Data Sources…", "Start at Login" and "Quit". `note-search-quick --background` starts it without showing the window.
 
-The window works like the one for macOS, with these keys: `Ctrl+↩` instead of `⌘↩` opens the folder of the file, `Alt+←` instead of `⌘←` goes back, `Ctrl+,` instead of `⌘,` opens the data sources. A click next to the window closes it.
+The window works like the one for macOS, with these keys: `Ctrl+↩` instead of `⌘↩` opens the folder of the file, `Alt+←` instead of `⌘←` goes back, `Ctrl+P` instead of `⌘P` switches between pictures and list, `Ctrl+,` instead of `⌘,` opens the data sources. A click next to the window closes it.
 
 If the server is not at `http://localhost:3000`, set `NOTE_SEARCH_SERVER`, for example with `NOTE_SEARCH_SERVER=http://localhost:8080` in `~/.config/environment.d/note_search.conf`, and log in again.
 
