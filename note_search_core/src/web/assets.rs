@@ -18,6 +18,7 @@ const FILES: &[(&str, &[u8])] = files![
     "marked-15.0.12.min.js",
     "purify-3.5.2.min.js",
     "d3-7.9.2.min.js",
+    "highlight-11.13.0.min.js",
     "pico-2.1.1.min.css",
     "inter-5.3.2-latin.woff2",
     "inter-5.3.2-latin-ext.woff2",

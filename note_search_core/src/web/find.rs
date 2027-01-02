@@ -155,6 +155,8 @@ pub struct Match {
     pub title: String,
     #[serde(rename = "type")]
     pub kind: Option<String>,
+    /// The programming language, for source code.
+    pub language: Option<String>,
     pub source: String,
     pub updated: Option<i64>,
     /// Whether `/api/preview` can show the file.
@@ -530,6 +532,7 @@ impl FileRow {
         Ok(Match {
             title,
             kind: self.kind(),
+            language: texts(&self.fields["language"]).into_iter().next(),
             preview,
             start,
             filename: self.filename,
@@ -813,7 +816,7 @@ mod tests {
             let (name, kind) = if i < 5 { (format!("{i}.c"), "code") } else { (format!("{i}.pdf"), "document") };
             conn.execute(
                 "INSERT INTO markdown_data (filename, title, source, header_fields, links, tags, todo_count, link_count)
-                 VALUES (?1, ?1, 'notes', json_object('type', ?2), '[]', '[]', 0, 0)",
+                 VALUES (?1, ?1, 'notes', json_object('type', ?2, 'language', 'c'), '[]', '[]', 0, 0)",
                 [&name, kind],
             )
             .unwrap();
@@ -834,6 +837,7 @@ mod tests {
         assert!(found.grouped && !found.any_word && !found.best_only);
         assert_eq!(names, ["5.pdf", "6.pdf", "7.pdf", "0.c", "1.c", "2.c"]);
         assert_eq!(found.matches[0].hits.len(), 2);
+        assert_eq!(found.matches[3].language.as_deref(), Some("c"));
         // All are counted, whatever is shown.
         let counts = BTreeMap::from([("code", 5), ("document", 4)]);
         assert_eq!(found.counts, counts);

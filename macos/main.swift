@@ -86,18 +86,22 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         // Return, Escape and the arrows belong to an input method while it composes.
         if (panel.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
         let command = event.modifierFlags.contains(.command)
+        let plain = event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
         let suggesting = !search.suggestions.isEmpty
         switch Int(event.keyCode) {
         case kVK_Escape where suggesting: search.closeSuggestions()
         case kVK_DownArrow where suggesting: search.moveSuggestion(1)
         case kVK_UpArrow where suggesting: search.moveSuggestion(-1)
         case kVK_Escape: panel.orderOut(nil)
-        case kVK_DownArrow: search.select(search.selected + 1)
-        case kVK_UpArrow: search.select(search.selected - 1)
+        case kVK_DownArrow: search.moveRow(1)
+        case kVK_UpArrow: search.moveRow(-1)
+        case kVK_RightArrow where plain && search.hasColumns: search.select(search.selected + 1)
+        case kVK_LeftArrow where plain && search.hasColumns: search.select(search.selected - 1)
         case kVK_Tab: if !search.tab() { NSSound.beep() }
         case kVK_Return, kVK_ANSI_KeypadEnter: command ? search.reveal() : search.enter()
         case kVK_LeftArrow where command && search.preview.followed != nil: search.preview.goBack()
         case _ where command && event.charactersIgnoringModifiers == ",": editSources()
+        case _ where command && event.charactersIgnoringModifiers == "p": search.inPictures.toggle()
         default: return edit(event)
         }
         return true
